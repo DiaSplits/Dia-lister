@@ -119,6 +119,9 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
         if (screen.mode != WebMode.POST || p == null || !p.isMarketplace || item == null) return
         val id = Marketplaces.parseListing(p, url) ?: return
         if (captured == id) return
+        // When posting again after a sale, don't mistake the old sold listing for the new one.
+        val prev = store.get(item.id)?.listing(p)
+        if (prev != null && prev.state == ListingState.SOLD && prev.listingId == id) return
         store.update(item.id) {
             it.withListing(p, PlatformListing(ListingState.LISTED, id, Marketplaces.canonicalUrl(p, id)))
         }

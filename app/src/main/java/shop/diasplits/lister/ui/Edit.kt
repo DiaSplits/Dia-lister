@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -110,6 +111,8 @@ fun EditScreen(
     var title by remember { mutableStateOf(base.title) }
     var desc by remember { mutableStateOf(base.description) }
     var price by remember { mutableStateOf(base.price) }
+    var qty by remember { mutableStateOf(base.quantity.toString()) }
+    var qtyEdited by remember { mutableStateOf(false) }
     var condition by remember { mutableStateOf(base.condition) }
     var brand by remember { mutableStateOf(base.brand) }
     var category by remember { mutableStateOf(base.category) }
@@ -135,17 +138,33 @@ fun EditScreen(
         }
     }
 
-    fun current(): Item = (store.get(itemId) ?: base).copy(
-        photos = photos, title = title.trim(), description = desc.trim(), price = price.trim(),
-        condition = condition, brand = brand.trim(), category = category, searchQuery = query.trim(),
-        aiTitle = aiTitle, aiDescription = aiDesc,
-    )
+    // Keep the quantity box in step with sales the app records while this screen is open.
+    LaunchedEffect(saved?.quantity) {
+        if (!qtyEdited && saved != null) qty = saved.quantity.toString()
+    }
+
+    fun current(): Item {
+        val latest = store.get(itemId) ?: base
+        val q = if (qtyEdited && !latest.sold) (qty.toIntOrNull() ?: 1).coerceIn(1, 9999) else latest.quantity
+        return latest.copy(
+            photos = photos, title = title.trim(), description = desc.trim(), price = price.trim(),
+            condition = condition, brand = brand.trim(), category = category, searchQuery = query.trim(),
+            aiTitle = aiTitle, aiDescription = aiDesc, quantity = q,
+        )
+    }
 
     fun hasContent() = photos.isNotEmpty() || title.isNotBlank() || desc.isNotBlank()
 
     fun save(): Item {
+        val oldQty = store.get(itemId)?.quantity
         val it = current()
         store.upsert(it)
+        qtyEdited = false
+        qty = it.quantity.toString()
+        val wix = it.listing(Platform.WIX)
+        if (oldQty != null && oldQty != it.quantity && !it.sold && wix.state == ListingState.LISTED && wix.listingId.isNotBlank()) {
+            scope.launch(Dispatchers.IO) { runCatching { shop.diasplits.lister.Wix.setQuantity(store, wix.listingId, it.quantity) } }
+        }
         Learning.recordFinal(ctx, it)
         scope.launch(Dispatchers.IO) { runCatching { Learning.maybeRefreshNotes(ctx) } }
         return it
@@ -248,7 +267,9 @@ fun EditScreen(
             info?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
             if (item.sold) {
                 Text(
-                    "Sold on ${item.soldOn?.label ?: "?"}${if (item.soldPrice.isNotBlank()) " for $${item.soldPrice}" else ""}",
+                    (if (item.soldCount > 1) "Sold out (${item.soldCount} sold). Last one sold " else "Sold ") +
+                        (item.soldOn?.let { "on ${it.label}" } ?: "in person") +
+                        (if (item.soldPrice.isNotBlank()) " for $${item.soldPrice}" else ""),
                     fontWeight = FontWeight.Bold, color = Color(0xFF1E3A8A),
                 )
             }
@@ -334,6 +355,27 @@ fun EditScreen(
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedButton(onClick = { runPricing(query) }, enabled = busy == null) { Text("Check prices") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = qty,
+                    onValueChange = { v -> qty = v.filter { it.isDigit() }.take(4); qtyEdited = true },
+                    label = { Text("How many do you have?") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    enabled = !item.sold,
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                if (item.soldCount > 0) {
+                    Text("${item.soldCount} sold so far", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (!item.sold && (qty.toIntOrNull() ?: 1) > 1) {
+                Text(
+                    "Stays up everywhere until all of them sell. On Mercari, Depop and Vinted each listing sells once, so post it there again after a sale.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
@@ -422,21 +464,19 @@ fun EditScreen(
                         if (title.isBlank()) { error = "Add a title first."; return@Button }
                         if (price.toDoubleOrNull() == null) { error = "Add a price first."; return@Button }
                         val it = save()
-                        val targets = Platform.values().filter { p ->
-                            toggles[p] == true && it.listing(p).state in setOf(ListingState.NONE, ListingState.ERROR)
-                        }
+                        val targets = Platform.values().filter { p -> toggles[p] == true && canPost(it, p) }
                         if (targets.isEmpty()) { error = "Nothing new to post — turn on a platform that isn't live yet."; return@Button }
                         onPost(itemId, targets)
                     },
                     enabled = busy == null && !item.sold,
                     modifier = Modifier.weight(1f),
-                ) { Text("Post (${Platform.values().count { toggles[it] == true && item.listing(it).state in setOf(ListingState.NONE, ListingState.ERROR) }})") }
+                ) { Text("Post (${Platform.values().count { toggles[it] == true && canPost(item, it) }})") }
             }
 
             if (!item.sold && saved != null) {
                 Box {
                     OutlinedButton(onClick = { soldMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Mark as sold…")
+                        Text(if (item.quantity > 1) "Mark 1 as sold… (${item.quantity} left)" else "Mark as sold…")
                     }
                     DropdownMenu(expanded = soldMenu, onDismissRequest = { soldMenu = false }) {
                         Platform.values().forEach { p ->
@@ -444,7 +484,7 @@ fun EditScreen(
                                 soldMenu = false
                                 save()
                                 scope.launch {
-                                    busy = "Taking it down everywhere else…"
+                                    busy = "Updating…"
                                     info = SyncEngine.markSold(ctx, itemId, p, "")
                                     busy = null
                                 }
@@ -454,14 +494,8 @@ fun EditScreen(
                             soldMenu = false
                             save()
                             scope.launch {
-                                busy = "Taking it down everywhere…"
-                                // Treat as a website sale for record-keeping, then remove the website listing too.
-                                info = SyncEngine.markSold(ctx, itemId, Platform.WIX, "")
-                                store.get(itemId)?.listing(Platform.WIX)?.let { l ->
-                                    if (l.listingId.isNotBlank()) runCatching {
-                                        withContext(Dispatchers.IO) { shop.diasplits.lister.Wix.delist(store, l.listingId) }
-                                    }
-                                }
+                                busy = "Updating…"
+                                info = SyncEngine.markSold(ctx, itemId, null, "")
                                 busy = null
                             }
                         })
@@ -510,4 +544,12 @@ fun EditScreen(
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
+}
+
+
+/** A platform can be posted to if it isn't live yet, failed, or (with stock left) its last listing there sold. */
+private fun canPost(item: Item, p: Platform): Boolean {
+    val st = item.listing(p).state
+    return st == ListingState.NONE || st == ListingState.ERROR ||
+        (st == ListingState.SOLD && !item.sold && p.isMarketplace && item.quantity > 0)
 }

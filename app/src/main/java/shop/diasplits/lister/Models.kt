@@ -69,6 +69,10 @@ data class Item(
     val soldOn: Platform? = null,
     val soldAt: Long = 0,
     val soldPrice: String = "",
+    /** Units still available to sell. */
+    val quantity: Int = 1,
+    /** Units sold so far. */
+    val soldCount: Int = 0,
 ) {
     fun listing(p: Platform): PlatformListing = platforms[p] ?: PlatformListing()
     fun withListing(p: Platform, l: PlatformListing): Item = copy(platforms = platforms + (p to l))
@@ -94,6 +98,8 @@ data class Item(
         o.put("soldOn", soldOn?.name ?: "")
         o.put("soldAt", soldAt)
         o.put("soldPrice", soldPrice)
+        o.put("quantity", quantity)
+        o.put("soldCount", soldCount)
         return o
     }
 
@@ -129,6 +135,8 @@ data class Item(
                 soldOn = runCatching { Platform.valueOf(o.optString("soldOn")) }.getOrNull(),
                 soldAt = o.optLong("soldAt"),
                 soldPrice = o.optString("soldPrice"),
+                quantity = o.optInt("quantity", if (o.optBoolean("sold")) 0 else 1),
+                soldCount = o.optInt("soldCount", if (o.optBoolean("sold")) 1 else 0),
             )
         }
     }

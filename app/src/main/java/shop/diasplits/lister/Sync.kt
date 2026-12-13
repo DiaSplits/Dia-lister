@@ -70,46 +70,56 @@ object SyncEngine {
     /** Checks every platform for sales, then delists sold items everywhere else. */
     suspend fun run(ctx: Context): String = mutex.withLock { runInner(ctx) }
 
+    private class SaleEvent(val itemId: String, val platform: Platform, val units: Int)
+
     private suspend fun runInner(ctx: Context): String {
         val store = Store.get(ctx)
         val log = mutableListOf<String>()
         val active = store.items.value.filter { !it.sold }
-        val soldEvents = mutableListOf<Pair<String, Platform>>()
+        val events = mutableListOf<SaleEvent>()
         val now = System.currentTimeMillis()
 
-        // 1. Website orders (official API — exact).
+        // 1. Website orders (official API — exact, counts units).
         if (Wix.configured(store) && active.any { it.listing(Platform.WIX).state == ListingState.LISTED }) {
             try {
                 val since = store.long(K.LAST_WIX_CHECK, now - 3L * 24 * 3600_000) - 2L * 3600_000
-                val ids = withContext(Dispatchers.IO) { Wix.soldProductIdsSince(store, since) }
-                active.forEach {
-                    val l = it.listing(Platform.WIX)
-                    if (l.state == ListingState.LISTED && l.listingId in ids) soldEvents += it.id to Platform.WIX
+                val lines = withContext(Dispatchers.IO) { Wix.orderLinesSince(store, since) }
+                val seen = store.str(K.WIX_SEEN_ORDERS).split(",").filter { it.isNotBlank() }.toMutableList()
+                val byProduct = active.associateBy { it.listing(Platform.WIX).listingId }
+                for (line in lines) {
+                    val key = "${line.orderId}:${line.productId}"
+                    if (key in seen) continue
+                    val item = byProduct[line.productId]
+                    if (item != null && item.listing(Platform.WIX).state == ListingState.LISTED) {
+                        events += SaleEvent(item.id, Platform.WIX, line.quantity)
+                    }
+                    seen += key
                 }
+                store.setStr(K.WIX_SEEN_ORDERS, seen.takeLast(300).joinToString(","))
                 store.setLong(K.LAST_WIX_CHECK, now)
             } catch (e: Exception) {
                 log += "Shop check failed: ${e.message}"
             }
         }
 
-        // 2. Marketplace listings (reads each listing page).
+        // 2. Marketplace listings (reads each listing page). Each listing there is one unit.
         var unknown = 0
         for (item in active) {
-            if (soldEvents.any { it.first == item.id }) continue
             for (p in listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED)) {
                 val l = item.listing(p)
                 if (l.state != ListingState.LISTED || (l.url.isBlank() && l.listingId.isBlank())) continue
                 val r = try { Marketplaces.checkSold(p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }
                 if (r == SoldCheck.UNKNOWN) unknown++
-                if (r == SoldCheck.SOLD) { soldEvents += item.id to p; break }
+                if (r == SoldCheck.SOLD) events += SaleEvent(item.id, p, 1)
             }
         }
 
-        for ((id, p) in soldEvents) log += markSold(ctx, id, p, "")
+        for (e in events) log += markSold(ctx, e.itemId, e.platform, "", e.units)
 
+        val units = events.sumOf { it.units }
         val summary = when {
-            soldEvents.isEmpty() -> "No new sales"
-            else -> "${soldEvents.size} new sale(s)"
+            events.isEmpty() -> "No new sales"
+            else -> "$units new sale(s)"
         } + if (unknown > 0) " · $unknown listing(s) couldn't be read" else ""
         val stamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date())
         val full = (listOf("Last check $stamp: $summary") + log).joinToString("\n")
@@ -118,14 +128,68 @@ object SyncEngine {
         return full
     }
 
-    /** Marks an item sold on one platform and takes it down everywhere else. */
-    suspend fun markSold(ctx: Context, id: String, soldOn: Platform, price: String): String {
+    /**
+     * Records [units] sold on [soldOn] (null = sold in person).
+     * If stock is left, everything else stays up and the website's stock count is updated.
+     * If that was the last one, the item comes down everywhere else.
+     */
+    suspend fun markSold(ctx: Context, id: String, soldOn: Platform?, price: String, units: Int = 1): String {
         val store = Store.get(ctx)
+        val before = store.get(id) ?: return ""
+        val where = soldOn?.label ?: "in person"
+
+        // Already sold out — this is an extra sale. Record it and warn.
+        if (before.sold) {
+            if (soldOn != null) store.update(id) {
+                it.withListing(soldOn, it.listing(soldOn).copy(state = ListingState.SOLD, message = "Sold here after you ran out"))
+            }
+            val title = "Oversold: ${before.title.take(40)}"
+            val text = "It also sold $where, but you had none left. You may need to cancel that order."
+            Notifier.notify(ctx, (id + where).hashCode(), title, text, null, id)
+            return "$title — $text"
+        }
+
+        val remaining = (before.quantity - units).coerceAtLeast(0)
+        val soldPriceNow = price.ifBlank { before.price }
+
+        // ---- Stock left: keep everything else live. ----
+        if (remaining > 0) {
+            var item = store.update(id) {
+                var next = it.copy(quantity = remaining, soldCount = it.soldCount + units, soldPrice = soldPriceNow)
+                if (soldOn != null && soldOn.isMarketplace) {
+                    // Marketplace listings are single items: that one is finished, so it can be posted again.
+                    next = next.withListing(
+                        soldOn, it.listing(soldOn).copy(state = ListingState.SOLD, message = "1 sold here — post again to sell another"),
+                    )
+                }
+                next
+            } ?: return ""
+
+            var shopNote = ""
+            val wix = item.listing(Platform.WIX)
+            if (wix.state == ListingState.LISTED && wix.listingId.isNotBlank() && Wix.configured(store)) {
+                val ok = runCatching { withContext(Dispatchers.IO) { Wix.setQuantity(store, wix.listingId, remaining) } }.isSuccess
+                shopNote = if (ok) " Website stock set to $remaining." else " Couldn't update website stock."
+            }
+
+            val title = "Sold $units $where: ${item.title.take(40)}"
+            val text = buildString {
+                append("$remaining left, still listed everywhere else.")
+                append(shopNote)
+                if (soldOn != null && soldOn.isMarketplace) append(" Tap to post it on ${soldOn.label} again.")
+            }
+            Notifier.notify(ctx, (id + System.currentTimeMillis()).hashCode(), title, text, null, id)
+            return "$title — $text"
+        }
+
+        // ---- Last one: take it down everywhere else. ----
         var item = store.update(id) {
-            it.copy(
+            var next = it.copy(
                 sold = true, soldOn = soldOn, soldAt = System.currentTimeMillis(),
-                soldPrice = price.ifBlank { it.price },
-            ).withListing(soldOn, it.listing(soldOn).copy(state = ListingState.SOLD))
+                soldPrice = soldPriceNow, quantity = 0, soldCount = it.soldCount + units,
+            )
+            if (soldOn != null) next = next.withListing(soldOn, it.listing(soldOn).copy(state = ListingState.SOLD, message = ""))
+            next
         } ?: return ""
 
         val removed = mutableListOf<Platform>()
@@ -144,14 +208,14 @@ object SyncEngine {
                 it.withListing(
                     p, it.listing(p).copy(
                         state = if (ok) ListingState.DELISTED else ListingState.NEEDS_DELIST,
-                        message = if (ok) "Removed automatically" else "Sold elsewhere — remove this listing",
+                        message = if (ok) "Removed automatically" else "Sold out — remove this listing",
                     ),
                 )
             } ?: item
             if (ok) removed += p else manual += p to l
         }
 
-        val title = "Sold on ${soldOn.label}: ${item.title.take(40)}"
+        val title = (if (item.soldCount > 1) "Sold out ($where): " else "Sold $where: ") + item.title.take(40)
         val text = buildString {
             if (removed.isNotEmpty()) append("Removed from ${removed.joinToString(", ") { it.label }}. ")
             if (manual.isNotEmpty()) append("Tap to remove it from ${manual.joinToString(", ") { it.first.label }}.")

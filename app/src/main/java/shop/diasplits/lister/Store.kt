@@ -23,6 +23,7 @@ object K {
     const val STYLE_NOTES = "style_notes"
     const val EDITS_SINCE_NOTES = "edits_since_notes"
     const val USER_AGENT = "user_agent"
+    const val WIX_SEEN_ORDERS = "wix_seen_orders"
     fun default(p: Platform) = "default_${p.name}"
     fun connected(p: Platform) = "connected_${p.name}"
     const val DEFAULT_MODEL = "gemini-2.5-flash"

@@ -176,7 +176,13 @@ fun ItemCard(item: Item, onClick: () -> Unit) {
                 )
                 val priceText = if (item.price.isNotBlank()) "$${item.price}" else "No price"
                 Text(
-                    if (item.sold) "$priceText · Sold on ${item.soldOn?.label ?: "?"}" else priceText,
+                    when {
+                        item.sold && item.soldCount > 1 -> "$priceText · Sold out (${item.soldCount})"
+                        item.sold -> "$priceText · Sold ${item.soldOn?.let { "on ${it.label}" } ?: "in person"}"
+                        item.quantity > 1 || item.soldCount > 0 ->
+                            "$priceText · ${item.quantity} left" + (if (item.soldCount > 0) " · ${item.soldCount} sold" else "")
+                        else -> priceText
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -65,7 +65,7 @@ object Wix {
         if (media.length() > 0) {
             runCatching { send(req(s, "/stores/v1/products/$pid/media"), "POST", JSONObject().put("media", media)) }
         }
-        runCatching { setQuantity(s, pid, 1) }
+        runCatching { setQuantity(s, pid, item.quantity.coerceAtLeast(1)) }
 
         val url = if (slug.isNotBlank()) "https://diasplits.shop/product-page/$slug" else "https://diasplits.shop"
         val msg = if (uploaded < item.photos.size) "${item.photos.size - uploaded} photo(s) didn't upload" else ""
@@ -88,7 +88,7 @@ object Wix {
         return f.optString("url").ifBlank { throw ApiException("Wix photo upload: no URL") }
     }
 
-    private fun setQuantity(s: Store, pid: String, q: Int) {
+    fun setQuantity(s: Store, pid: String, q: Int) {
         val variant = JSONObject().put("variantId", DEFAULT_VARIANT).put("quantity", q)
         send(
             req(s, "/stores/v2/inventoryItems/product/$pid"), "PATCH",
@@ -110,8 +110,11 @@ object Wix {
             .apply { timeZone = TimeZone.getTimeZone("UTC") }
             .format(Date(ms))
 
-    /** Product IDs bought on the website since the given time. */
-    fun soldProductIdsSince(s: Store, sinceMs: Long): Set<String> {
+    /** One product line on a website order. */
+    data class OrderLine(val orderId: String, val productId: String, val quantity: Int)
+
+    /** Product lines bought on the website since the given time. */
+    fun orderLinesSince(s: Store, sinceMs: Long): List<OrderLine> {
         val body = JSONObject().put(
             "search",
             JSONObject()
@@ -119,15 +122,17 @@ object Wix {
                 .put("cursorPaging", JSONObject().put("limit", 100)),
         )
         val res = send(req(s, "/ecom/v1/orders/search"), "POST", body)
-        val out = mutableSetOf<String>()
+        val out = mutableListOf<OrderLine>()
         val orders = res.optJSONArray("orders") ?: return out
         for (i in 0 until orders.length()) {
             val o = orders.getJSONObject(i)
             if (o.optString("status") == "INITIALIZED") continue
+            val oid = o.optString("id").ifBlank { o.optString("number") }
             val li = o.optJSONArray("lineItems") ?: continue
             for (j in 0 until li.length()) {
-                val id = li.getJSONObject(j).optJSONObject("catalogReference")?.optString("catalogItemId") ?: ""
-                if (id.isNotBlank()) out += id
+                val line = li.getJSONObject(j)
+                val id = line.optJSONObject("catalogReference")?.optString("catalogItemId") ?: ""
+                if (id.isNotBlank()) out += OrderLine(oid, id, line.optInt("quantity", 1).coerceAtLeast(1))
             }
         }
         return out
