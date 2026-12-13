@@ -1,0 +1,135 @@
+package shop.diasplits.lister
+
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/** diasplits.shop via the official Wix REST API (Stores, Media, eCommerce orders). All calls are blocking. */
+object Wix {
+    private const val BASE = "https://www.wixapis.com"
+    private const val DEFAULT_VARIANT = "00000000-0000-0000-0000-000000000000"
+
+    fun configured(s: Store) = s.str(K.WIX_KEY).isNotBlank() && s.str(K.WIX_SITE).isNotBlank()
+
+    private fun req(s: Store, path: String): Request.Builder = Request.Builder()
+        .url(BASE + path)
+        .header("Authorization", s.str(K.WIX_KEY).trim())
+        .header("wix-site-id", s.str(K.WIX_SITE).trim())
+
+    private fun send(rb: Request.Builder, method: String, body: JSONObject?): JSONObject {
+        val rbody = if (method == "GET") null else (body ?: JSONObject()).toString().toRequestBody(Http.JSON)
+        val (code, text) = Http.call(rb.method(method, rbody).build())
+        if (code !in 200..299) {
+            val hint = if (text.contains("CATALOG_V3", true) || text.contains("V3", false))
+                " (your store may use Wix's newer catalog — tell Claude this error)" else ""
+            throw ApiException("Wix $code$hint: ${text.take(250)}")
+        }
+        return if (text.isBlank()) JSONObject() else JSONObject(text)
+    }
+
+    private fun toHtml(text: String): String =
+        text.split("\n").joinToString("") { line ->
+            val esc = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            "<p>${esc.ifBlank { "&nbsp;" }}</p>"
+        }
+
+    fun post(s: Store, item: Item): PlatformListing {
+        if (!configured(s)) throw ApiException("Add your Wix API key and site ID in Settings.")
+        val price = item.price.toDoubleOrNull() ?: throw ApiException("Set a price first.")
+        val product = JSONObject()
+            .put("name", item.title.take(80))
+            .put("productType", "physical")
+            .put("priceData", JSONObject().put("price", price))
+            .put("description", toHtml(item.description))
+            .put("sku", "DL-" + item.id.take(8))
+            .put("visible", true)
+        if (item.brand.isNotBlank()) product.put("brand", item.brand.take(50))
+        val res = send(req(s, "/stores/v1/products"), "POST", JSONObject().put("product", product))
+        val p = res.getJSONObject("product")
+        val pid = p.getString("id")
+        val slug = p.optString("slug")
+
+        var uploaded = 0
+        val media = JSONArray()
+        item.photos.forEachIndexed { i, path ->
+            runCatching { uploadImage(s, path, "dl-${item.id.take(8)}-${i + 1}.jpg") }
+                .onSuccess { media.put(JSONObject().put("url", it)); uploaded++ }
+        }
+        if (media.length() > 0) {
+            runCatching { send(req(s, "/stores/v1/products/$pid/media"), "POST", JSONObject().put("media", media)) }
+        }
+        runCatching { setQuantity(s, pid, 1) }
+
+        val url = if (slug.isNotBlank()) "https://diasplits.shop/product-page/$slug" else "https://diasplits.shop"
+        val msg = if (uploaded < item.photos.size) "${item.photos.size - uploaded} photo(s) didn't upload" else ""
+        return PlatformListing(ListingState.LISTED, pid, url, msg)
+    }
+
+    private fun uploadImage(s: Store, path: String, name: String): String {
+        val res = send(
+            req(s, "/site-media/v1/files/generate-upload-url"), "POST",
+            JSONObject().put("mimeType", "image/jpeg").put("fileName", name),
+        )
+        val uploadUrl = res.getString("uploadUrl").toHttpUrl().newBuilder()
+            .addQueryParameter("filename", name).build()
+        val put = Request.Builder().url(uploadUrl)
+            .put(Images.jpegBytes(path).toRequestBody("image/jpeg".toMediaType()))
+            .build()
+        val (code, text) = Http.call(put)
+        if (code !in 200..299) throw ApiException("Wix photo upload failed ($code)")
+        val f = JSONObject(text).optJSONObject("file") ?: throw ApiException("Wix photo upload: no file")
+        return f.optString("url").ifBlank { throw ApiException("Wix photo upload: no URL") }
+    }
+
+    private fun setQuantity(s: Store, pid: String, q: Int) {
+        val variant = JSONObject().put("variantId", DEFAULT_VARIANT).put("quantity", q)
+        send(
+            req(s, "/stores/v2/inventoryItems/product/$pid"), "PATCH",
+            JSONObject().put(
+                "inventoryItem",
+                JSONObject().put("trackQuantity", true).put("variants", JSONArray().put(variant)),
+            ),
+        )
+    }
+
+    /** Hides the product and sets stock to 0. */
+    fun delist(s: Store, pid: String) {
+        runCatching { setQuantity(s, pid, 0) }
+        send(req(s, "/stores/v1/products/$pid"), "PATCH", JSONObject().put("product", JSONObject().put("visible", false)))
+    }
+
+    private fun iso(ms: Long): String =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+            .apply { timeZone = TimeZone.getTimeZone("UTC") }
+            .format(Date(ms))
+
+    /** Product IDs bought on the website since the given time. */
+    fun soldProductIdsSince(s: Store, sinceMs: Long): Set<String> {
+        val body = JSONObject().put(
+            "search",
+            JSONObject()
+                .put("filter", JSONObject().put("createdDate", JSONObject().put("\$gt", iso(sinceMs))))
+                .put("cursorPaging", JSONObject().put("limit", 100)),
+        )
+        val res = send(req(s, "/ecom/v1/orders/search"), "POST", body)
+        val out = mutableSetOf<String>()
+        val orders = res.optJSONArray("orders") ?: return out
+        for (i in 0 until orders.length()) {
+            val o = orders.getJSONObject(i)
+            if (o.optString("status") == "INITIALIZED") continue
+            val li = o.optJSONArray("lineItems") ?: continue
+            for (j in 0 until li.length()) {
+                val id = li.getJSONObject(j).optJSONObject("catalogReference")?.optString("catalogItemId") ?: ""
+                if (id.isNotBlank()) out += id
+            }
+        }
+        return out
+    }
+}

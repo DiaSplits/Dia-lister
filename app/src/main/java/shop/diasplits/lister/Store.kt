@@ -1,0 +1,163 @@
+package shop.diasplits.lister
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Setting keys. */
+object K {
+    const val GEMINI_KEY = "gemini_key"
+    const val GEMINI_MODEL = "gemini_model"
+    const val WIX_KEY = "wix_key"
+    const val WIX_SITE = "wix_site"
+    const val EBAY_ID = "ebay_id"
+    const val EBAY_SECRET = "ebay_secret"
+    const val EBAY_INSIGHTS = "ebay_insights"
+    const val AUTO_DELIST = "auto_delist"
+    const val LAST_WIX_CHECK = "last_wix_check"
+    const val LAST_SYNC = "last_sync"
+    const val LAST_SYNC_MSG = "last_sync_msg"
+    const val STYLE_NOTES = "style_notes"
+    const val EDITS_SINCE_NOTES = "edits_since_notes"
+    const val USER_AGENT = "user_agent"
+    fun default(p: Platform) = "default_${p.name}"
+    fun connected(p: Platform) = "connected_${p.name}"
+    const val DEFAULT_MODEL = "gemini-2.5-flash"
+}
+
+class Store private constructor(ctx: Context) {
+    private val dir = ctx.filesDir
+    private val itemsFile = File(dir, "items.json")
+    private val styleFile = File(dir, "style.json")
+    private val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private val _items = MutableStateFlow(loadItems())
+    val items: StateFlow<List<Item>> = _items
+
+    // ---------- items ----------
+    private fun loadItems(): List<Item> = try {
+        if (!itemsFile.exists()) emptyList() else {
+            val a = JSONArray(itemsFile.readText())
+            (0 until a.length()).map { Item.fromJson(a.getJSONObject(it)) }
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun saveItems(list: List<Item>) {
+        val a = JSONArray()
+        list.forEach { a.put(it.toJson()) }
+        val tmp = File(dir, "items.json.tmp")
+        tmp.writeText(a.toString())
+        if (!tmp.renameTo(itemsFile)) {
+            itemsFile.writeText(a.toString())
+            tmp.delete()
+        }
+    }
+
+    fun get(id: String): Item? = _items.value.firstOrNull { it.id == id }
+
+    @Synchronized
+    fun upsert(item: Item) {
+        val list = _items.value.toMutableList()
+        val i = list.indexOfFirst { it.id == item.id }
+        if (i >= 0) list[i] = item else list.add(0, item)
+        _items.value = list
+        saveItems(list)
+    }
+
+    @Synchronized
+    fun update(id: String, f: (Item) -> Item): Item? {
+        val cur = get(id) ?: return null
+        val next = f(cur)
+        upsert(next)
+        return next
+    }
+
+    @Synchronized
+    fun delete(id: String) {
+        val item = get(id)
+        val list = _items.value.filter { it.id != id }
+        _items.value = list
+        saveItems(list)
+        item?.photos?.forEach { runCatching { File(it).delete() } }
+    }
+
+    // ---------- settings ----------
+    fun str(key: String, def: String = ""): String = prefs.getString(key, def) ?: def
+    fun setStr(key: String, v: String) = prefs.edit().putString(key, v).apply()
+    fun bool(key: String, def: Boolean): Boolean = prefs.getBoolean(key, def)
+    fun setBool(key: String, v: Boolean) = prefs.edit().putBoolean(key, v).apply()
+    fun long(key: String, def: Long): Long = prefs.getLong(key, def)
+    fun setLong(key: String, v: Long) = prefs.edit().putLong(key, v).apply()
+    fun int(key: String, def: Int): Int = prefs.getInt(key, def)
+    fun setInt(key: String, v: Int) = prefs.edit().putInt(key, v).apply()
+
+    fun defaultOn(p: Platform): Boolean = bool(K.default(p), p == Platform.MERCARI || p == Platform.WIX)
+
+    // ---------- writing-style memory ----------
+    @Synchronized
+    fun examples(): List<StyleExample> = try {
+        if (!styleFile.exists()) emptyList() else {
+            val a = JSONArray(styleFile.readText())
+            (0 until a.length()).map {
+                val o = a.getJSONObject(it)
+                StyleExample(o.optString("itemId"), o.optString("ai"), o.optString("title"), o.optString("final"))
+            }
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    @Synchronized
+    private fun saveExamples(list: List<StyleExample>) {
+        val a = JSONArray()
+        list.forEach {
+            a.put(JSONObject().put("itemId", it.itemId).put("ai", it.aiDraft).put("title", it.title).put("final", it.final))
+        }
+        styleFile.writeText(a.toString())
+    }
+
+    /** Adds or replaces the example for this item. Returns true if it was new information. */
+    @Synchronized
+    fun addExample(ex: StyleExample): Boolean {
+        val list = examples().toMutableList()
+        val i = list.indexOfFirst { it.itemId == ex.itemId && ex.itemId.isNotBlank() }
+        if (i >= 0) {
+            if (list[i].final == ex.final && list[i].title == ex.title) return false
+            list.removeAt(i)
+        }
+        list.add(ex)
+        while (list.size > 40) list.removeAt(0)
+        saveExamples(list)
+        setInt(K.EDITS_SINCE_NOTES, int(K.EDITS_SINCE_NOTES, 0) + 1)
+        return true
+    }
+
+    @Synchronized
+    fun replaceSamples(samples: List<String>) {
+        val kept = examples().filter { !it.itemId.startsWith("sample-") }
+        val added = samples.mapIndexed { i, s -> StyleExample("sample-$i", "", "", s.trim()) }
+        saveExamples(added + kept)
+        setInt(K.EDITS_SINCE_NOTES, 99)
+    }
+
+    fun samplesText(): String =
+        examples().filter { it.itemId.startsWith("sample-") }.joinToString("\n---\n") { it.final }
+
+    @Synchronized
+    fun clearStyle() {
+        styleFile.delete()
+        setStr(K.STYLE_NOTES, "")
+        setInt(K.EDITS_SINCE_NOTES, 0)
+    }
+
+    companion object {
+        @Volatile private var inst: Store? = null
+        fun get(ctx: Context): Store =
+            inst ?: synchronized(this) { inst ?: Store(ctx.applicationContext).also { inst = it } }
+    }
+}

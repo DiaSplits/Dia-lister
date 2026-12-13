@@ -1,0 +1,513 @@
+package shop.diasplits.lister.ui
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import shop.diasplits.lister.Gemini
+import shop.diasplits.lister.Images
+import shop.diasplits.lister.Item
+import shop.diasplits.lister.Learning
+import shop.diasplits.lister.ListingState
+import shop.diasplits.lister.Marketplaces
+import shop.diasplits.lister.Platform
+import shop.diasplits.lister.PlatformListing
+import shop.diasplits.lister.PriceReport
+import shop.diasplits.lister.Pricing
+import shop.diasplits.lister.Store
+import shop.diasplits.lister.SyncEngine
+import java.io.File
+import java.util.UUID
+
+private val CONDITIONS = listOf("New", "Like new", "Good", "Fair", "Poor")
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun EditScreen(
+    store: Store,
+    itemIdArg: String?,
+    onBack: () -> Unit,
+    onPost: (String, List<Platform>) -> Unit,
+    onOpenWeb: (Platform?, String, String?) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val itemId = remember { itemIdArg ?: UUID.randomUUID().toString() }
+    val allItems by store.items.collectAsState()
+    val saved: Item? = allItems.firstOrNull { it.id == itemId }
+    val base = remember { saved ?: Item(id = itemId) }
+
+    var photos by remember { mutableStateOf(base.photos) }
+    var title by remember { mutableStateOf(base.title) }
+    var desc by remember { mutableStateOf(base.description) }
+    var price by remember { mutableStateOf(base.price) }
+    var condition by remember { mutableStateOf(base.condition) }
+    var brand by remember { mutableStateOf(base.brand) }
+    var category by remember { mutableStateOf(base.category) }
+    var query by remember { mutableStateOf(base.searchQuery) }
+    var aiTitle by remember { mutableStateOf(base.aiTitle) }
+    var aiDesc by remember { mutableStateOf(base.aiDescription) }
+    var hint by remember { mutableStateOf("") }
+    var aiNotes by remember { mutableStateOf("") }
+    var aiEstimate by remember { mutableStateOf<Double?>(null) }
+    var report by remember { mutableStateOf<PriceReport?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
+    var pasteFor by remember { mutableStateOf<Platform?>(null) }
+    var soldMenu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val toggles = remember {
+        mutableStateMapOf<Platform, Boolean>().apply {
+            Platform.values().forEach { p ->
+                val st = base.listing(p).state
+                put(p, if (saved != null && base.platforms.isNotEmpty()) st != ListingState.NONE else store.defaultOn(p))
+            }
+        }
+    }
+
+    fun current(): Item = (store.get(itemId) ?: base).copy(
+        photos = photos, title = title.trim(), description = desc.trim(), price = price.trim(),
+        condition = condition, brand = brand.trim(), category = category, searchQuery = query.trim(),
+        aiTitle = aiTitle, aiDescription = aiDesc,
+    )
+
+    fun hasContent() = photos.isNotEmpty() || title.isNotBlank() || desc.isNotBlank()
+
+    fun save(): Item {
+        val it = current()
+        store.upsert(it)
+        Learning.recordFinal(ctx, it)
+        scope.launch(Dispatchers.IO) { runCatching { Learning.maybeRefreshNotes(ctx) } }
+        return it
+    }
+
+    fun leave() {
+        if (hasContent()) save()
+        onBack()
+    }
+    BackHandler { leave() }
+
+    // ---- photo pickers ----
+    var camUri by remember { mutableStateOf<Uri?>(null) }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            busy = "Adding photos…"
+            val added = withContext(Dispatchers.IO) { uris.mapNotNull { Images.importUri(ctx, it) } }
+            photos = photos + added
+            busy = null
+        }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val u = camUri
+        if (ok && u != null) scope.launch {
+            val p = withContext(Dispatchers.IO) {
+                Images.importUri(ctx, u)?.also { Images.saveToGallery(ctx, it) }
+            }
+            if (p != null) photos = photos + p
+        }
+    }
+    fun openCamera() {
+        val dir = File(ctx.cacheDir, "camera").apply { mkdirs() }
+        val f = File(dir, "shot_${System.currentTimeMillis()}.jpg")
+        val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        camUri = u
+        camera.launch(u)
+    }
+
+    // ---- AI + pricing ----
+    fun runPricing(q: String) {
+        if (q.isBlank()) { error = "Add a search phrase for pricing first."; return }
+        scope.launch {
+            busy = "Checking prices…"; error = null
+            try {
+                report = withContext(Dispatchers.IO) { Pricing.report(store, q, itemId, aiEstimate) }
+            } catch (e: Exception) { error = e.message }
+            busy = null
+        }
+    }
+
+    fun runAi() {
+        if (photos.isEmpty()) { error = "Add at least one photo first."; return }
+        scope.launch {
+            busy = "Working out what this is…"; error = null
+            try {
+                val s = withContext(Dispatchers.IO) { Gemini.suggest(store, photos, hint) }
+                title = s.title; desc = s.description
+                aiTitle = s.title; aiDesc = s.description
+                if (s.brand.isNotBlank()) brand = s.brand
+                if (s.condition.isNotBlank()) condition = CONDITIONS.firstOrNull { it.equals(s.condition, true) } ?: s.condition
+                category = s.category
+                query = s.searchQuery
+                aiEstimate = s.priceEstimate
+                aiNotes = listOf(
+                    if (s.confidence.isNotBlank()) "Confidence: ${s.confidence}" else "",
+                    s.notes,
+                ).filter { it.isNotBlank() }.joinToString(" · ")
+                busy = null
+                if (s.searchQuery.isNotBlank()) runPricing(s.searchQuery)
+            } catch (e: Exception) {
+                error = e.message; busy = null
+            }
+        }
+    }
+
+    val item = saved ?: base
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (itemIdArg == null) "New listing" else "Listing") },
+                navigationIcon = { IconButton(onClick = { leave() }) { Icon(Icons.Filled.ArrowBack, "Back") } },
+                actions = {
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Delete") }
+                },
+            )
+        },
+    ) { pad ->
+        Column(
+            Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            busy?.let {
+                Column {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(it, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            info?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            if (item.sold) {
+                Text(
+                    "Sold on ${item.soldOn?.label ?: "?"}${if (item.soldPrice.isNotBlank()) " for $${item.soldPrice}" else ""}",
+                    fontWeight = FontWeight.Bold, color = Color(0xFF1E3A8A),
+                )
+            }
+
+            // Photos
+            Text("Photos", style = MaterialTheme.typography.titleSmall)
+            if (photos.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(photos) { i, p ->
+                        Box {
+                            AsyncImage(
+                                model = File(p), contentDescription = "Photo ${i + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)),
+                            )
+                            Text(
+                                "✕",
+                                color = Color.White,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                                    .clip(RoundedCornerShape(50)).background(Color(0x99000000))
+                                    .clickable { photos = photos.toMutableList().also { it.removeAt(i) } }
+                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                            if (i == 0) Text(
+                                "Cover", color = Color.White, fontSize = 10.sp,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
+                                    .background(Color(0x99000000)).padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { openCamera() }) { Text("Take photo") }
+                OutlinedButton(onClick = {
+                    gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }) { Text("From gallery") }
+            }
+
+            // AI
+            OutlinedTextField(
+                value = hint, onValueChange = { hint = it },
+                label = { Text("Anything the AI should know? (optional)") },
+                placeholder = { Text("e.g. sealed, from Animate Cafe collab") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = { runAi() }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) {
+                Text("✨ Suggest title, description & price")
+            }
+            if (aiNotes.isNotBlank()) Text(aiNotes, style = MaterialTheme.typography.bodySmall)
+
+            OutlinedTextField(
+                value = title, onValueChange = { title = it.take(80) },
+                label = { Text("Title (${title.length}/80)") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = desc, onValueChange = { desc = it },
+                label = { Text("Description") },
+                minLines = 5,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text("Condition", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CONDITIONS.forEach { c ->
+                    FilterChip(selected = condition == c, onClick = { condition = c }, label = { Text(c) })
+                }
+            }
+            OutlinedTextField(
+                value = brand, onValueChange = { brand = it },
+                label = { Text("Brand / maker") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // Pricing
+            HorizontalDivider()
+            Text("Price", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = price, onValueChange = { v -> price = v.filter { it.isDigit() || it == '.' } },
+                    label = { Text("Price $") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(onClick = { runPricing(query) }, enabled = busy == null) { Text("Check prices") }
+            }
+            OutlinedTextField(
+                value = query, onValueChange = { query = it },
+                label = { Text("Exact item search phrase") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { if (query.isNotBlank()) onOpenWeb(null, Pricing.ebaySoldUrl(query), null) }) {
+                    Text("See eBay sold")
+                }
+                TextButton(onClick = { if (query.isNotBlank()) onOpenWeb(Platform.MERCARI, Pricing.mercariSoldUrl(query), null) }) {
+                    Text("See Mercari sold")
+                }
+            }
+            report?.let { r ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (r.suggested != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Suggested: ${Pricing.money(r.suggested)}",
+                                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                                )
+                                Button(onClick = { price = r.suggested.toLong().toString() }) { Text("Use") }
+                            }
+                        }
+                        Text("Based on ${r.basis}", style = MaterialTheme.typography.bodySmall)
+                        r.lines.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                        if (r.comps.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text("Matches (tap to open):", style = MaterialTheme.typography.labelMedium)
+                            r.comps.take(15).forEach { c ->
+                                Text(
+                                    "${Pricing.money(c.price)} · ${c.source} · ${c.title}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth().clickable(enabled = c.url.isNotBlank()) {
+                                        onOpenWeb(null, c.url, null)
+                                    }.padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Platforms
+            HorizontalDivider()
+            Text("Post to", style = MaterialTheme.typography.titleMedium)
+            Platform.values().forEach { p ->
+                val l = item.listing(p)
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.label, fontWeight = FontWeight.SemiBold)
+                            if (l.state != ListingState.NONE) StatusPill(p, l)
+                        }
+                        Switch(checked = toggles[p] == true, onCheckedChange = { toggles[p] = it })
+                    }
+                    if (l.message.isNotBlank()) {
+                        Text(
+                            l.message, style = MaterialTheme.typography.bodySmall,
+                            color = if (l.state == ListingState.ERROR || l.state == ListingState.NEEDS_DELIST)
+                                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row {
+                        if (l.url.isNotBlank()) TextButton(onClick = { onOpenWeb(p, l.url, itemId) }) {
+                            Text(if (l.state == ListingState.NEEDS_DELIST) "Open & remove" else "Open")
+                        }
+                        if (p.isMarketplace) TextButton(onClick = { pasteFor = p }) {
+                            Text(if (l.url.isBlank()) "Paste listing link" else "Change link")
+                        }
+                        if (l.state == ListingState.NEEDS_DELIST) TextButton(onClick = {
+                            store.update(itemId) { it.withListing(p, it.listing(p).copy(state = ListingState.DELISTED, message = "")) }
+                        }) { Text("I removed it") }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { save(); info = "Saved." }, modifier = Modifier.weight(1f)) { Text("Save") }
+                Button(
+                    onClick = {
+                        error = null
+                        if (title.isBlank()) { error = "Add a title first."; return@Button }
+                        if (price.toDoubleOrNull() == null) { error = "Add a price first."; return@Button }
+                        val it = save()
+                        val targets = Platform.values().filter { p ->
+                            toggles[p] == true && it.listing(p).state in setOf(ListingState.NONE, ListingState.ERROR)
+                        }
+                        if (targets.isEmpty()) { error = "Nothing new to post — turn on a platform that isn't live yet."; return@Button }
+                        onPost(itemId, targets)
+                    },
+                    enabled = busy == null && !item.sold,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Post (${Platform.values().count { toggles[it] == true && item.listing(it).state in setOf(ListingState.NONE, ListingState.ERROR) }})") }
+            }
+
+            if (!item.sold && saved != null) {
+                Box {
+                    OutlinedButton(onClick = { soldMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Mark as sold…")
+                    }
+                    DropdownMenu(expanded = soldMenu, onDismissRequest = { soldMenu = false }) {
+                        Platform.values().forEach { p ->
+                            DropdownMenuItem(text = { Text("Sold on ${p.label}") }, onClick = {
+                                soldMenu = false
+                                save()
+                                scope.launch {
+                                    busy = "Taking it down everywhere else…"
+                                    info = SyncEngine.markSold(ctx, itemId, p, "")
+                                    busy = null
+                                }
+                            })
+                        }
+                        DropdownMenuItem(text = { Text("Sold in person") }, onClick = {
+                            soldMenu = false
+                            save()
+                            scope.launch {
+                                busy = "Taking it down everywhere…"
+                                // Treat as a website sale for record-keeping, then remove the website listing too.
+                                info = SyncEngine.markSold(ctx, itemId, Platform.WIX, "")
+                                store.get(itemId)?.listing(Platform.WIX)?.let { l ->
+                                    if (l.listingId.isNotBlank()) runCatching {
+                                        withContext(Dispatchers.IO) { shop.diasplits.lister.Wix.delist(store, l.listingId) }
+                                    }
+                                }
+                                busy = null
+                            }
+                        })
+                    }
+                }
+            }
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+
+    pasteFor?.let { p ->
+        var link by remember(p) { mutableStateOf(item.listing(p).url) }
+        AlertDialog(
+            onDismissRequest = { pasteFor = null },
+            title = { Text("${p.label} listing link") },
+            text = {
+                OutlinedTextField(value = link, onValueChange = { link = it }, label = { Text("Paste the link") })
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = Marketplaces.parseListing(p, link.trim())
+                    if (id == null) {
+                        error = "That doesn't look like a ${p.label} listing link."
+                    } else {
+                        save()
+                        store.update(itemId) {
+                            it.withListing(p, PlatformListing(ListingState.LISTED, id, Marketplaces.canonicalUrl(p, id)))
+                        }
+                        toggles[p] = true
+                    }
+                    pasteFor = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { pasteFor = null }) { Text("Cancel") } },
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this listing from the app?") },
+            text = { Text("This only removes it from DiaLister. Live listings on the sites stay up.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; store.delete(itemId); onBack() }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}

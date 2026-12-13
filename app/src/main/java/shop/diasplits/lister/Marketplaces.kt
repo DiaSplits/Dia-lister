@@ -1,0 +1,234 @@
+package shop.diasplits.lister
+
+import android.webkit.CookieManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+
+enum class SoldCheck { SOLD, ACTIVE, UNKNOWN }
+
+/**
+ * Mercari, Depop and Vinted have no public seller APIs, so — like ResaleOS — this works through
+ * your own logged-in session (the in-app browser keeps you signed in on your phone).
+ *
+ *  - Posting: opens the site's sell page in the app and auto-fills title, description, price and photos.
+ *  - Sold checks: reads each listing's page once an hour.
+ *  - Delisting: tries to remove automatically (Depop, Vinted); otherwise sends you a one-tap notification.
+ *
+ * These sites change without notice, so expect to tweak the patterns below now and then.
+ */
+object Marketplaces {
+
+    suspend fun cookies(url: String): String = withContext(Dispatchers.Main) {
+        CookieManager.getInstance().getCookie(url) ?: ""
+    }
+
+    private fun cookieValue(all: String, name: String): String =
+        all.split(";").map { it.trim() }.firstOrNull { it.startsWith("$name=") }?.substringAfter("=") ?: ""
+
+    /** Pulls the listing ID out of a listing link. */
+    fun parseListing(p: Platform, url: String): String? {
+        val m = when (p) {
+            Platform.MERCARI -> Regex("mercari\\.com/(?:us/)?item/(m\\d+)").find(url)
+            Platform.DEPOP -> Regex("depop\\.com/products/([A-Za-z0-9_-]+)").find(url)
+            Platform.VINTED -> Regex("vinted\\.[a-z.]+/items/(\\d+)").find(url)
+            Platform.WIX -> null
+        } ?: return null
+        val id = m.groupValues[1]
+        if (p == Platform.DEPOP && id in setOf("create", "edit", "new")) return null
+        return id
+    }
+
+    fun canonicalUrl(p: Platform, id: String): String = when (p) {
+        Platform.MERCARI -> "https://www.mercari.com/us/item/$id/"
+        Platform.DEPOP -> "https://www.depop.com/products/$id/"
+        Platform.VINTED -> "https://www.vinted.com/items/$id"
+        Platform.WIX -> ""
+    }
+
+    fun isSellPage(p: Platform, url: String): Boolean = when (p) {
+        Platform.MERCARI -> url.contains("mercari.com/sell")
+        Platform.DEPOP -> url.contains("depop.com/products/create")
+        Platform.VINTED -> url.contains("vinted.com/items/new")
+        Platform.WIX -> false
+    }
+
+    private suspend fun get(url: String, cookieUrl: String, accept: String = "text/html"): Pair<Int, String> {
+        val c = cookies(cookieUrl)
+        val rb = Request.Builder().url(url)
+            .header("User-Agent", Http.userAgent)
+            .header("Accept", accept)
+            .header("Accept-Language", "en-US,en;q=0.9")
+        if (c.isNotBlank()) rb.header("Cookie", c)
+        return withContext(Dispatchers.IO) { Http.call(rb.build()) }
+    }
+
+    /** Finds a value near where this listing's ID appears in the page data (avoids matching other items). */
+    private fun near(html: String, id: String, re: Regex, before: Int = 1500, after: Int = 5000): String? {
+        var idx = html.indexOf(id)
+        var n = 0
+        while (idx >= 0 && n < 60) {
+            val chunk = html.substring(maxOf(0, idx - before), minOf(html.length, idx + after))
+            re.find(chunk)?.let { return it.groupValues[1] }
+            idx = html.indexOf(id, idx + id.length)
+            n++
+        }
+        return null
+    }
+
+    suspend fun checkSold(p: Platform, l: PlatformListing): SoldCheck {
+        val id = l.listingId.ifBlank { parseListing(p, l.url) ?: return SoldCheck.UNKNOWN }
+        return when (p) {
+            Platform.MERCARI -> {
+                val (code, html) = get(canonicalUrl(p, id), p.home)
+                if (code !in 200..299) return SoldCheck.UNKNOWN
+                val st = near(html, id, Regex("\"(?:status|itemStatus)\"\\s*:\\s*\"([A-Za-z_]+)\""))
+                    ?.lowercase() ?: return SoldCheck.UNKNOWN
+                when {
+                    "sold" in st || "trading" in st || "complete" in st -> SoldCheck.SOLD
+                    "on_sale" in st || "onsale" in st || "active" in st -> SoldCheck.ACTIVE
+                    else -> SoldCheck.UNKNOWN
+                }
+            }
+            Platform.DEPOP -> {
+                val (code, html) = get(canonicalUrl(p, id), p.home)
+                if (code !in 200..299) return SoldCheck.UNKNOWN
+                val v = near(html, id, Regex("\"(?:sold|isSold|status)\"\\s*:\\s*\"?([A-Za-z_]+)\"?"))
+                    ?.lowercase() ?: return SoldCheck.UNKNOWN
+                when {
+                    v == "true" || v == "sold" -> SoldCheck.SOLD
+                    v == "false" || "onsale" in v || "on_sale" in v || v == "active" -> SoldCheck.ACTIVE
+                    else -> SoldCheck.UNKNOWN
+                }
+            }
+            Platform.VINTED -> {
+                val (code, body) = get("https://www.vinted.com/api/v2/items/$id", p.home, "application/json")
+                if (code in 200..299) {
+                    val item = runCatching { JSONObject(body).optJSONObject("item") }.getOrNull()
+                    if (item != null) {
+                        return if (item.optBoolean("is_closed") || item.optBoolean("is_sold")) SoldCheck.SOLD
+                        else SoldCheck.ACTIVE
+                    }
+                }
+                val (c2, html) = get(canonicalUrl(p, id), p.home)
+                if (c2 !in 200..299) return SoldCheck.UNKNOWN
+                when (near(html, id, Regex("\"(?:is_closed|isClosed)\"\\s*:\\s*(true|false)"))) {
+                    "true" -> SoldCheck.SOLD
+                    "false" -> SoldCheck.ACTIVE
+                    else -> SoldCheck.UNKNOWN
+                }
+            }
+            Platform.WIX -> SoldCheck.UNKNOWN
+        }
+    }
+
+    /** Tries to take a listing down using your session. Returns false if it couldn't (you'll get a notification). */
+    suspend fun autoDelist(p: Platform, l: PlatformListing): Boolean {
+        val id = l.listingId.ifBlank { parseListing(p, l.url) ?: return false }
+        return when (p) {
+            Platform.DEPOP -> {
+                val c = cookies(p.home)
+                val token = cookieValue(c, "access_token")
+                if (token.isBlank()) return false
+                val r = Request.Builder().url("https://webapi.depop.com/api/v1/products/$id/")
+                    .delete()
+                    .header("Authorization", "Bearer $token")
+                    .header("User-Agent", Http.userAgent)
+                    .header("Cookie", c)
+                    .build()
+                withContext(Dispatchers.IO) { Http.call(r).first in 200..299 }
+            }
+            Platform.VINTED -> {
+                val (code, html) = get(canonicalUrl(p, id), p.home)
+                if (code !in 200..299) return false
+                val csrf = Regex("\"CSRF_TOKEN\"\\s*:\\s*\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+                    ?: Regex("name=\"csrf-token\"\\s+content=\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+                    ?: return false
+                val c = cookies(p.home)
+                val r = Request.Builder().url("https://www.vinted.com/api/v2/items/$id/delete")
+                    .post("{}".toRequestBody(Http.JSON))
+                    .header("X-CSRF-Token", csrf)
+                    .header("Cookie", c)
+                    .header("User-Agent", Http.userAgent)
+                    .header("Origin", "https://www.vinted.com")
+                    .header("Referer", canonicalUrl(p, id))
+                    .build()
+                withContext(Dispatchers.IO) { Http.call(r).first in 200..299 }
+            }
+            else -> false
+        }
+    }
+
+    /** JavaScript that fills in the sell form. Photos come from the app through window.DiaLister. */
+    fun fillScript(p: Platform, item: Item): String {
+        // Depop has no title field: the title goes at the top of the description.
+        val title = if (p == Platform.DEPOP) "" else item.title
+        val desc = if (p == Platform.DEPOP && item.title.isNotBlank()) item.title + "\n\n" + item.description else item.description
+        val t = JSONObject.quote(title)
+        val d = JSONObject.quote(desc)
+        val pr = JSONObject.quote(item.price)
+        val n = item.photos.size
+        return """
+(function(){
+  if (window.__dlRunning) return; window.__dlRunning = true;
+  var data = {title: $t, desc: $d, price: $pr, n: $n};
+  var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0};
+  function setVal(el, v){
+    try {
+      var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', {bubbles:true}));
+      el.dispatchEvent(new Event('change', {bubbles:true}));
+      el.dispatchEvent(new Event('blur', {bubbles:true}));
+      return true;
+    } catch(e) { return false; }
+  }
+  function attrs(el){
+    var s = (el.name||'')+' '+(el.id||'')+' '+(el.placeholder||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('data-testid')||'');
+    if (el.id) { var l = document.querySelector('label[for="'+el.id+'"]'); if (l) s += ' ' + l.textContent; }
+    return s.toLowerCase();
+  }
+  function find(sel, re){
+    var els = document.querySelectorAll(sel);
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (e.type === 'hidden' || e.type === 'file' || e.type === 'checkbox' || e.type === 'radio') continue;
+      if (re.test(attrs(e))) return e;
+    }
+    return null;
+  }
+  function b64ToFile(b64, name){
+    var bin = atob(b64); var arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new File([arr], name, {type: 'image/jpeg'});
+  }
+  function tick(){
+    if (!done.title) { var t = find('input', /title|what are you selling|item name|name/); if (t && setVal(t, data.title)) done.title = true; }
+    if (!done.desc) { var d = find('textarea', /desc|tell|about|detail/) || document.querySelector('textarea'); if (d && setVal(d, data.desc)) done.desc = true; }
+    if (!done.price) { var p = find('input', /price|amount/); if (p && setVal(p, data.price)) done.price = true; }
+    if (!done.photos) {
+      var f = document.querySelector('input[type=file]');
+      if (f) {
+        try {
+          var dt = new DataTransfer();
+          var count = f.multiple ? data.n : 1;
+          for (var i = 0; i < count; i++) dt.items.add(b64ToFile(DiaLister.photo(i), 'photo' + (i+1) + '.jpg'));
+          f.files = dt.files;
+          f.dispatchEvent(new Event('change', {bubbles:true}));
+          f.dispatchEvent(new Event('input', {bubbles:true}));
+        } catch(e) { DiaLister.log('photo error ' + e); }
+        done.photos = true;
+      }
+    }
+    DiaLister.progress(done.title, done.desc, done.price, done.photos);
+    if (done.title && done.desc && done.price && done.photos) { window.__dlRunning = false; return; }
+    window.__dlTries = (window.__dlTries || 0) + 1;
+    if (window.__dlTries < 45) setTimeout(tick, 1000); else window.__dlRunning = false;
+  }
+  tick();
+})();
+""".trimIndent()
+    }
+}

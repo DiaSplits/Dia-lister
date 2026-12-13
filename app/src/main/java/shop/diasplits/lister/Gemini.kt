@@ -1,0 +1,170 @@
+package shop.diasplits.lister
+
+import android.content.Context
+import android.util.Base64
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Suggestion(
+    val title: String,
+    val description: String,
+    val brand: String,
+    val category: String,
+    val condition: String,
+    val searchQuery: String,
+    val priceEstimate: Double?,
+    val confidence: String,
+    val notes: String,
+)
+
+object Gemini {
+    fun configured(s: Store) = s.str(K.GEMINI_KEY).isNotBlank()
+
+    /** Blocking. */
+    fun generate(store: Store, parts: JSONArray, json: Boolean): String {
+        val key = store.str(K.GEMINI_KEY).trim()
+        if (key.isBlank()) throw ApiException("Add your Gemini API key in Settings first.")
+        val model = store.str(K.GEMINI_MODEL).trim().ifBlank { K.DEFAULT_MODEL }
+        val body = JSONObject().put(
+            "contents",
+            JSONArray().put(JSONObject().put("role", "user").put("parts", parts)),
+        )
+        val gen = JSONObject().put("temperature", 0.4)
+        if (json) gen.put("responseMimeType", "application/json")
+        body.put("generationConfig", gen)
+        val req = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+            .header("x-goog-api-key", key)
+            .post(body.toString().toRequestBody(Http.JSON))
+            .build()
+        val (code, text) = Http.call(req)
+        if (code !in 200..299) throw ApiException("Gemini error $code: ${text.take(300)}")
+        val o = JSONObject(text)
+        val cand = o.optJSONArray("candidates")?.optJSONObject(0)
+            ?: throw ApiException("Gemini gave no answer (it may have blocked the image).")
+        val ps = cand.optJSONObject("content")?.optJSONArray("parts")
+            ?: throw ApiException("Gemini gave an empty answer.")
+        val sb = StringBuilder()
+        for (i in 0 until ps.length()) sb.append(ps.getJSONObject(i).optString("text"))
+        return sb.toString()
+    }
+
+    private fun extractJson(raw: String): String {
+        val a = raw.indexOf('{')
+        val b = raw.lastIndexOf('}')
+        if (a < 0 || b <= a) throw ApiException("Couldn't read the AI's answer. Try again.")
+        return raw.substring(a, b + 1)
+    }
+
+    private fun prompt(store: Store, hint: String): String {
+        val sb = StringBuilder()
+        sb.append(
+            """
+            You write resale listings for diasplits.shop, a shop selling anime and idol merchandise — mostly Japanese imports such as acrylic stands, can badges, rubber straps, charms, plush, figures and blind-box goods. Listings go on Mercari, Depop, Vinted and the shop's own website.
+
+            Look at the photos and identify the EXACT item: franchise/series, character(s), the product line or collection name, manufacturer (e.g. Good Smile, Bandai, Movic, Sega, Taito, Furyu, Animate), release year or event if you can tell, size, and any text, JAN barcode or logo visible on packaging. Be specific. If you are not sure, say what you're unsure of in "notes" instead of guessing.
+
+            """.trimIndent(),
+        )
+        if (hint.isNotBlank()) sb.append("\nThe seller says: ").append(hint.trim()).append("\n")
+
+        val notes = store.str(K.STYLE_NOTES)
+        if (notes.isNotBlank()) {
+            sb.append("\nThe seller's writing-style rules (follow these closely):\n").append(notes).append("\n")
+        }
+        val ex = store.examples().takeLast(6)
+        if (ex.isNotEmpty()) {
+            sb.append("\nExamples of the seller's own finished listings. Match their tone, structure, length, emoji and hashtag use, and the details they always mention:\n")
+            ex.forEachIndexed { i, e ->
+                sb.append("--- Example ${i + 1} ---\n")
+                if (e.title.isNotBlank()) sb.append("Title: ").append(e.title).append("\n")
+                sb.append(e.final.take(1500)).append("\n")
+            }
+        }
+        sb.append(
+            """
+
+            Reply with JSON only, in this shape:
+            {"title": "max 80 characters, keyword-rich, the way the seller titles things",
+             "description": "the full listing description",
+             "brand": "manufacturer or brand",
+             "category": "short item type, e.g. Acrylic stand",
+             "condition": "one of: New, Like new, Good, Fair, Poor",
+             "search_query": "3-8 words that would find this EXACT item on eBay: character + product line + maker",
+             "price_estimate_usd": number or null,
+             "confidence": "high, medium or low",
+             "notes": "anything you're unsure about"}
+            """.trimIndent(),
+        )
+        return sb.toString()
+    }
+
+    /** Blocking. */
+    fun suggest(store: Store, photos: List<String>, hint: String): Suggestion {
+        val parts = JSONArray()
+        parts.put(JSONObject().put("text", prompt(store, hint)))
+        photos.take(4).forEach { p ->
+            val b64 = Base64.encodeToString(Images.jpegBytes(p, 1024, 80), Base64.NO_WRAP)
+            parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", b64)))
+        }
+        val o = JSONObject(extractJson(generate(store, parts, true)))
+        val est = o.opt("price_estimate_usd")
+        return Suggestion(
+            title = o.optString("title").take(80),
+            description = o.optString("description"),
+            brand = o.optString("brand"),
+            category = o.optString("category"),
+            condition = o.optString("condition"),
+            searchQuery = o.optString("search_query"),
+            priceEstimate = (est as? Number)?.toDouble() ?: est?.toString()?.toDoubleOrNull(),
+            confidence = o.optString("confidence"),
+            notes = o.optString("notes"),
+        )
+    }
+
+    /** Blocking. Summarizes how the seller writes, from her edits of AI drafts and her samples. */
+    fun styleNotes(store: Store): String {
+        val ex = store.examples().takeLast(15)
+        if (ex.isEmpty()) return ""
+        val sb = StringBuilder(
+            "Below are resale listings written by one seller. Where an AI draft is shown, the seller rewrote it — pay close attention to what she changed, added and removed. " +
+                "Write up to 12 short bullet-point rules describing HER style for titles and descriptions: tone, structure, length, emoji, hashtags, details she always includes " +
+                "(condition wording, shipping, bundling, measurements, etc.), phrases she uses, and things she removes from AI drafts. Output only the bullets.\n\n",
+        )
+        ex.forEachIndexed { i, e ->
+            sb.append("### Listing ${i + 1}\n")
+            if (e.aiDraft.isNotBlank()) sb.append("AI draft:\n").append(e.aiDraft.take(1200)).append("\n\n")
+            sb.append("Her final:\n")
+            if (e.title.isNotBlank()) sb.append("Title: ").append(e.title).append("\n")
+            sb.append(e.final.take(1500)).append("\n\n")
+        }
+        return generate(store, JSONArray().put(JSONObject().put("text", sb.toString())), false).trim()
+    }
+}
+
+object Learning {
+    /** Called whenever a listing is saved: remembers what you wrote so future drafts match it. */
+    fun recordFinal(ctx: Context, item: Item) {
+        if (item.description.isBlank()) return
+        // If you kept the AI text exactly, there's nothing new to learn.
+        if (item.aiDescription.isNotBlank() &&
+            item.description.trim() == item.aiDescription.trim() &&
+            item.title.trim() == item.aiTitle.trim()
+        ) return
+        Store.get(ctx).addExample(StyleExample(item.id, item.aiDescription, item.title, item.description))
+    }
+
+    /** Blocking. Re-learns your style rules every 5 edited listings. */
+    fun maybeRefreshNotes(ctx: Context, force: Boolean = false) {
+        val s = Store.get(ctx)
+        if (!Gemini.configured(s)) return
+        if (!force && s.int(K.EDITS_SINCE_NOTES, 0) < 5) return
+        val notes = Gemini.styleNotes(s)
+        if (notes.isNotBlank()) {
+            s.setStr(K.STYLE_NOTES, notes)
+            s.setInt(K.EDITS_SINCE_NOTES, 0)
+        }
+    }
+}

@@ -1,0 +1,221 @@
+package shop.diasplits.lister.ui
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import shop.diasplits.lister.K
+import shop.diasplits.lister.Learning
+import shop.diasplits.lister.Platform
+import shop.diasplits.lister.Store
+import shop.diasplits.lister.SyncEngine
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var gemini by remember { mutableStateOf(store.str(K.GEMINI_KEY)) }
+    var model by remember { mutableStateOf(store.str(K.GEMINI_MODEL, K.DEFAULT_MODEL)) }
+    var wixKey by remember { mutableStateOf(store.str(K.WIX_KEY)) }
+    var wixSite by remember { mutableStateOf(store.str(K.WIX_SITE)) }
+    var ebayId by remember { mutableStateOf(store.str(K.EBAY_ID)) }
+    var ebaySecret by remember { mutableStateOf(store.str(K.EBAY_SECRET)) }
+    var insights by remember { mutableStateOf(store.bool(K.EBAY_INSIGHTS, false)) }
+    var autoDelist by remember { mutableStateOf(store.bool(K.AUTO_DELIST, true)) }
+    var samples by remember { mutableStateOf(store.samplesText()) }
+    var styleNotes by remember { mutableStateOf(store.str(K.STYLE_NOTES)) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var syncMsg by remember { mutableStateOf(store.str(K.LAST_SYNC_MSG)) }
+    val defaults = remember {
+        mutableStateMapOf<Platform, Boolean>().apply { Platform.values().forEach { put(it, store.defaultOn(it)) } }
+    }
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    fun saveAll() {
+        store.setStr(K.GEMINI_KEY, gemini.trim())
+        store.setStr(K.GEMINI_MODEL, model.trim().ifBlank { K.DEFAULT_MODEL })
+        store.setStr(K.WIX_KEY, wixKey.trim())
+        store.setStr(K.WIX_SITE, wixSite.trim())
+        store.setStr(K.EBAY_ID, ebayId.trim())
+        store.setStr(K.EBAY_SECRET, ebaySecret.trim())
+        store.setBool(K.EBAY_INSIGHTS, insights)
+        store.setBool(K.AUTO_DELIST, autoDelist)
+        defaults.forEach { (p, v) -> store.setBool(K.default(p), v) }
+        if (samples.trim() != store.samplesText().trim()) {
+            store.replaceSamples(samples.split(Regex("\\n\\s*---+\\s*\\n")).filter { it.isNotBlank() })
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { Learning.maybeRefreshNotes(ctx, force = true) } }
+                styleNotes = store.str(K.STYLE_NOTES)
+                if (r.isFailure) msg = "Saved. Couldn't learn style yet: ${r.exceptionOrNull()?.message}"
+            }
+        }
+        msg = "Saved."
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                navigationIcon = { IconButton(onClick = { saveAll(); onBack() }) { Icon(Icons.Filled.ArrowBack, "Back") } },
+                actions = { TextButton(onClick = { saveAll() }) { Text("Save") } },
+            )
+        },
+    ) { pad ->
+        Column(
+            Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            msg?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+
+            Section("Marketplace logins")
+            Text(
+                "Log in once inside the app. It keeps you signed in on this phone to post, check for sales and delist.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Platform.values().filter { it.isMarketplace }.forEach { p ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.label, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (store.bool(K.connected(p), false)) "Logged in" else "Not logged in yet",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    OutlinedButton(onClick = { saveAll(); onLogin(p) }) { Text("Log in") }
+                }
+            }
+
+            Section("Your website (Wix)")
+            Secret("Wix API key", wixKey) { wixKey = it }
+            OutlinedTextField(wixSite, { wixSite = it }, label = { Text("Wix site ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+            Section("AI (Google Gemini)")
+            Secret("Gemini API key", gemini) { gemini = it }
+            OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+            Section("eBay pricing (official API)")
+            Secret("eBay App ID (Client ID)", ebayId) { ebayId = it }
+            Secret("eBay Cert ID (Client Secret)", ebaySecret) { ebaySecret = it }
+            Toggle("I have eBay Marketplace Insights access (sold prices)", insights) { insights = it }
+
+            Section("Posting defaults")
+            Platform.values().forEach { p -> Toggle("Turn on ${p.label} for new listings", defaults[p] == true) { defaults[p] = it } }
+            Toggle("Try to remove listings automatically when sold elsewhere", autoDelist) { autoDelist = it }
+
+            Section("Your writing style")
+            Text(
+                "Paste a few descriptions you've written (separate them with a line of ---). The app also learns every time you edit an AI draft.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(samples, { samples = it }, label = { Text("Sample descriptions") }, minLines = 4, modifier = Modifier.fillMaxWidth())
+            if (styleNotes.isNotBlank()) {
+                Text("What it's learned so far:", style = MaterialTheme.typography.labelLarge)
+                Text(styleNotes, style = MaterialTheme.typography.bodySmall)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    saveAll()
+                    scope.launch {
+                        msg = "Re-learning your style…"
+                        val r = withContext(Dispatchers.IO) { runCatching { Learning.maybeRefreshNotes(ctx, force = true) } }
+                        styleNotes = store.str(K.STYLE_NOTES)
+                        msg = if (r.isSuccess) "Updated." else "Couldn't update: ${r.exceptionOrNull()?.message}"
+                    }
+                }) { Text("Re-learn now") }
+                TextButton(onClick = { store.clearStyle(); styleNotes = ""; samples = ""; msg = "Style memory cleared." }) {
+                    Text("Clear")
+                }
+            }
+
+            Section("Sale checks")
+            Text("The app checks for sales about once an hour.", style = MaterialTheme.typography.bodySmall)
+            if (syncMsg.isNotBlank()) Text(syncMsg, style = MaterialTheme.typography.bodySmall)
+            Button(onClick = {
+                saveAll()
+                scope.launch { syncMsg = "Checking…"; syncMsg = try { SyncEngine.run(ctx) } catch (e: Exception) { "Failed: ${e.message}" } }
+            }) { Text("Check now") }
+            if (Build.VERSION.SDK_INT >= 33) {
+                OutlinedButton(onClick = { notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                    Text("Allow sale notifications")
+                }
+            }
+            OutlinedButton(onClick = {
+                runCatching {
+                    ctx.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }) { Text("Battery: set to Unrestricted (so hourly checks run)") }
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+@Composable
+private fun Section(t: String) {
+    HorizontalDivider(Modifier.padding(top = 8.dp))
+    Text(t, style = MaterialTheme.typography.titleMedium)
+}
+
+@Composable
+private fun Secret(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
