@@ -200,10 +200,10 @@ fun ItemCard(item: Item, onClick: () -> Unit) {
 fun StatusPill(p: Platform, l: PlatformListing) {
     val (bg, fg) = when (l.state) {
         ListingState.LISTED -> Color(0xFFD7F2DF) to Color(0xFF14532D)
-        ListingState.SOLD -> Color(0xFFDCE7FF) to Color(0xFF1E3A8A)
-        ListingState.NEEDS_DELIST, ListingState.ERROR -> Color(0xFFFFE1D6) to Color(0xFF9A3412)
+        ListingState.SOLD -> Color(0xFFFFD9E0) to Color(0xFF9F1239)
+        ListingState.NEEDS_DELIST, ListingState.ERROR -> Color(0xFFFFE0C2) to Color(0xFF9A3412)
         ListingState.POSTING -> Color(0xFFFFF4C2) to Color(0xFF713F12)
-        else -> Color(0xFFE5E7EB) to Color(0xFF374151)
+        else -> Color(0xFFF5EBED) to Color(0xFF6E4A51)
     }
     Text(
         "${p.short}: ${l.state.label}",

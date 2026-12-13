@@ -270,7 +270,7 @@ fun EditScreen(
                     (if (item.soldCount > 1) "Sold out (${item.soldCount} sold). Last one sold " else "Sold ") +
                         (item.soldOn?.let { "on ${it.label}" } ?: "in person") +
                         (if (item.soldPrice.isNotBlank()) " for $${item.soldPrice}" else ""),
-                    fontWeight = FontWeight.Bold, color = Color(0xFF1E3A8A),
+                    fontWeight = FontWeight.Bold, color = Color(0xFFB8243F),
                 )
             }
 
