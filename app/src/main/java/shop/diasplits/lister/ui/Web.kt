@@ -97,6 +97,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var progress by remember { mutableStateOf("Waiting for the form to load…") }
     val fieldStatus = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    var askPosted by remember { mutableStateOf(false) }
     var captured by remember { mutableStateOf<String?>(null) }
     var fileCb by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var linkDialog by remember { mutableStateOf(false) }
@@ -176,21 +177,11 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                 actions = {
                     TextButton(onClick = {
                         if (screen.mode == WebMode.LOGIN && p != null) store.setBool(K.connected(p), true)
-                        // Posted but the new listing's page never opened here: still show it as live.
-                        if (screen.mode == WebMode.POST && captured == null && p != null && p.isMarketplace && item != null) {
-                            store.update(item.id) {
-                                val l = it.listing(p)
-                                if (l.state == ListingState.LISTED && l.url.isNotBlank()) it
-                                else it.withListing(
-                                    p, PlatformListing(
-                                        ListingState.LISTED,
-                                        message = "Live, but the app doesn't have the link yet — tap Find listing so it can watch for sales",
-                                    ),
-                                )
-                            }
-                        }
                         CookieManager.getInstance().flush()
-                        onClose()
+                        // Posted but the new listing's page never opened here: ask whether it went through.
+                        if (screen.mode == WebMode.POST && captured == null && p != null && p.isMarketplace && item != null) {
+                            askPosted = true
+                        } else onClose()
                     }) { Text(if (screen.mode == WebMode.POST) "Next" else "Done") }
                 },
             )
@@ -359,6 +350,32 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
             )
         }
     }
+    if (askPosted && p != null && item != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askPosted = false },
+            title = { Text("Did it post on ${p.label}?") },
+            text = { Text("The app didn't see the new listing open, so it can't tell. If it posted, you can save its link later with Find listing.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askPosted = false
+                    store.update(item.id) {
+                        it.withListing(p, PlatformListing(ListingState.LISTED, message = "Live, but the app doesn't have the link yet — tap Find listing so it can watch for sales"))
+                    }
+                    onClose()
+                }) { Text("Yes, it's live") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askPosted = false
+                    store.update(item.id) {
+                        it.withListing(p, PlatformListing(ListingState.ERROR, message = "Didn't post — tap Post to try again"))
+                    }
+                    onClose()
+                }) { Text("No, it failed") }
+            },
+        )
+    }
+
     if (linkDialog) PasteLinkDialog(onDismiss = { linkDialog = false }) { openLoginLink(it) }
 }
 

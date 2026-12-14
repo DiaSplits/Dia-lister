@@ -465,6 +465,9 @@ fun EditScreen(
                         if (p.isMarketplace && l.url.isBlank() && (l.state == ListingState.LISTED || (l.state == ListingState.NONE && toggles[p] == true && saved != null))) TextButton(onClick = {
                             save(); onOpenWeb(p, p.home, itemId)
                         }) { Text("Find listing") }
+                        if (p.isMarketplace && l.url.isBlank() && l.state == ListingState.LISTED) TextButton(onClick = {
+                            store.update(itemId) { it.withListing(p, PlatformListing(ListingState.ERROR, message = "Didn't post — tap Post to try again")) }
+                        }) { Text("Not live") }
                         if (p.isMarketplace) TextButton(onClick = { pasteFor = p }) {
                             Text(if (l.url.isBlank()) "Paste listing link" else "Change link")
                         }
