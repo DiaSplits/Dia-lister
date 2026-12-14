@@ -98,6 +98,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     var progress by remember { mutableStateOf("Waiting for the form to load…") }
     val fieldStatus = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     var askPosted by remember { mutableStateOf(false) }
+    var bannerOpen by remember { mutableStateOf(true) }
     var captured by remember { mutableStateOf<String?>(null) }
     var fileCb by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var linkDialog by remember { mutableStateOf(false) }
@@ -212,7 +213,19 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                     }
                 }
                 WebMode.POST -> Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (bannerOpen) 12.dp else 2.dp)) {
+                        // Collapse the helper so the site gets the whole screen (some menus need the room).
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (bannerOpen) "DiaLister helper" else progress, style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                val u = webView?.url ?: return@TextButton
+                                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }) { Text("Open in browser") }
+                            TextButton(onClick = { bannerOpen = !bannerOpen }) { Text(if (bannerOpen) "Hide ▲" else "Show ▼") }
+                        }
+                        if (bannerOpen) {
                         Text(progress, style = MaterialTheme.typography.bodySmall)
                         if (fieldStatus.isNotEmpty()) Text(
                             fieldStatus.entries.joinToString("  ") { (k, v) -> (if (v) "✓ " else "✗ ") + k },
@@ -262,6 +275,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                                 }
                             }) { Text("Form report") }
                             if (captured != null) Text("✓ Link saved", color = MaterialTheme.colorScheme.primary)
+                        }
                         }
                     }
                 }

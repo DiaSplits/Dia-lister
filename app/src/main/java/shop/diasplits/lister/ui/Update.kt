@@ -39,7 +39,7 @@ fun UpdateDialog(update: Updater.Update, onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("You have $current. Your listings, logins and settings stay as they are.")
                 if (!Updater.canInstall(ctx)) {
-                    Text("First time only: Android will ask you to allow DiaLister to install updates. Turn on \\"Allow from this source\\", then come back and tap Update again.")
+                    Text("First time only: Android will ask you to allow DiaLister to install updates. Turn on “Allow from this source”, then come back and tap Update again.")
                 }
                 if (progress >= 0) {
                     LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
