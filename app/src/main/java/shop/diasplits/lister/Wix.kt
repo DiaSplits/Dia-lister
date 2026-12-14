@@ -137,4 +137,56 @@ object Wix {
         }
         return out
     }
+
+    /** A website product, as needed to copy it elsewhere. */
+    data class Product(
+        val id: String, val name: String, val description: String, val price: Double,
+        val images: List<String>, val visible: Boolean, val inStock: Boolean,
+    )
+
+    private fun parseProduct(p: JSONObject): Product {
+        val imgs = mutableListOf<String>()
+        val media = p.optJSONObject("media")
+        media?.optJSONObject("mainMedia")?.optJSONObject("image")?.optString("url")?.takeIf { it.isNotBlank() }?.let { imgs += it }
+        val items = media?.optJSONArray("items")
+        if (items != null) for (j in 0 until items.length()) {
+            val u = items.getJSONObject(j).optJSONObject("image")?.optString("url") ?: ""
+            if (u.isNotBlank() && u !in imgs) imgs += u
+        }
+        val desc = p.optString("description")
+            .replace(Regex("(?i)<br\\s*/?>|</p>"), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+            .replace(Regex("\n{3,}"), "\n\n").trim()
+        val stock = p.optJSONObject("stock")
+        return Product(
+            id = p.getString("id"),
+            name = p.optString("name"),
+            description = desc,
+            price = p.optJSONObject("priceData")?.optDouble("price") ?: p.optJSONObject("price")?.optDouble("price") ?: 0.0,
+            images = imgs.take(8),
+            visible = p.optBoolean("visible", true),
+            inStock = stock?.optBoolean("inStock", true) ?: true,
+        )
+    }
+
+    fun product(s: Store, pid: String): Product =
+        parseProduct(send(req(s, "/stores/v1/products/$pid"), "GET", null).getJSONObject("product"))
+
+    /** Every product in the store. */
+    fun allProducts(s: Store): List<Product> {
+        val out = mutableListOf<Product>()
+        var offset = 0
+        while (true) {
+            val body = JSONObject().put(
+                "query", JSONObject().put("paging", JSONObject().put("limit", 100).put("offset", offset)),
+            )
+            val res = send(req(s, "/stores/v1/products/query"), "POST", body)
+            val arr = res.optJSONArray("products") ?: break
+            for (i in 0 until arr.length()) out += parseProduct(arr.getJSONObject(i))
+            if (arr.length() < 100) break
+            offset += 100
+        }
+        return out
+    }
 }

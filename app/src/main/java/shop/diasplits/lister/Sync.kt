@@ -192,6 +192,9 @@ object SyncEngine {
             next
         } ?: return ""
 
+        // Hide it in the Stripe catalog so it doesn't show in the in-person POS.
+        if (StripeSync.configured(store)) withContext(Dispatchers.IO) { runCatching { StripeSync.deactivate(store, item) } }
+
         val removed = mutableListOf<Platform>()
         val manual = mutableListOf<Pair<Platform, PlatformListing>>()
         for (p in Platform.values()) {

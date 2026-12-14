@@ -121,7 +121,13 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
                             }
                         }
                         store.update(itemId) { it.withListing(Platform.WIX, res) }
+                        // Also put it in the Stripe catalog for the in-person POS.
+                        store.get(itemId)?.let { posted ->
+                            if (StripeSync.configured(store)) withContext(Dispatchers.IO) { runCatching { StripeSync.syncItem(store, posted) } }
+                        }
                     }
+                } else if (StripeSync.configured(store)) {
+                    scope.launch(Dispatchers.IO) { store.get(itemId)?.let { runCatching { StripeSync.syncItem(store, it) } } }
                 }
                 val markets = platforms.filter { it.isMarketplace }
                 postQueue.clear()

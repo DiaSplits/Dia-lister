@@ -64,6 +64,9 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
     var model by remember { mutableStateOf(store.str(K.GEMINI_MODEL, K.DEFAULT_MODEL)) }
     var wixKey by remember { mutableStateOf(store.str(K.WIX_KEY)) }
     var wixSite by remember { mutableStateOf(store.str(K.WIX_SITE)) }
+    var stripeKey by remember { mutableStateOf(store.str(K.STRIPE_KEY)) }
+    var stripeMsg by remember { mutableStateOf<String?>(null) }
+    var stripeBusy by remember { mutableStateOf(false) }
     var ebayId by remember { mutableStateOf(store.str(K.EBAY_ID)) }
     var ebaySecret by remember { mutableStateOf(store.str(K.EBAY_SECRET)) }
     var insights by remember { mutableStateOf(store.bool(K.EBAY_INSIGHTS, false)) }
@@ -82,6 +85,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
         store.setStr(K.GEMINI_MODEL, model.trim().ifBlank { K.DEFAULT_MODEL })
         store.setStr(K.WIX_KEY, wixKey.trim())
         store.setStr(K.WIX_SITE, wixSite.trim())
+        store.setStr(K.STRIPE_KEY, stripeKey.trim())
         store.setStr(K.EBAY_ID, ebayId.trim())
         store.setStr(K.EBAY_SECRET, ebaySecret.trim())
         store.setBool(K.EBAY_INSIGHTS, insights)
@@ -134,6 +138,36 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             Section("Your website (Wix)")
             Secret("Wix API key", wixKey) { wixKey = it }
             OutlinedTextField(wixSite, { wixSite = it }, label = { Text("Wix site ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+            Section("In-person sales (Stripe)")
+            Text(
+                "Copies your products into your Stripe catalog so they show up in your POS app (Payment for Stripe). " +
+                    "New items you post are added too, and sold-out items are hidden there.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Secret("Stripe restricted key (rk_live_…)", stripeKey) { stripeKey = it }
+            Button(
+                onClick = {
+                    saveAll()
+                    if (stripeKey.isBlank()) { stripeMsg = "Add your Stripe key first."; return@Button }
+                    if (wixKey.isBlank() || wixSite.isBlank()) { stripeMsg = "Add your Wix key and site ID first."; return@Button }
+                    stripeBusy = true
+                    stripeMsg = "Reading your shop…"
+                    scope.launch {
+                        stripeMsg = withContext(Dispatchers.IO) {
+                            try {
+                                shop.diasplits.lister.StripeSync.copyWholeShop(store) { i, n ->
+                                    scope.launch(Dispatchers.Main) { stripeMsg = "Copying $i of $n…" }
+                                }
+                            } catch (e: Exception) { "Couldn't copy: ${e.message}" }
+                        }
+                        stripeBusy = false
+                    }
+                },
+                enabled = !stripeBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Copy my Wix shop to Stripe") }
+            stripeMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
             Section("AI (Google Gemini)")
             Secret("Gemini API key", gemini) { gemini = it }
