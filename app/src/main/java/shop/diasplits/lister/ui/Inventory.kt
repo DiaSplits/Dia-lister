@@ -82,7 +82,10 @@ import shop.diasplits.lister.SyncEngine
 import java.io.File
 
 @Composable
-fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit, onCheckout: () -> Unit = {}) {
+fun InventoryScreen(
+    store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit,
+    onCheckout: () -> Unit = {}, onEvents: () -> Unit = {},
+) {
     val allItems by store.items.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -206,6 +209,31 @@ fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, o
                                 modifier = Modifier.padding(top = 12.dp),
                             )
                         }
+                    }
+                }
+            }
+
+            // Shows & events
+            item {
+                val es = remember { shop.diasplits.lister.EventStore.get(ctx) }
+                val evs by es.events.collectAsState()
+                val cur = es.currentEvent()
+                Surface(
+                    onClick = onEvents,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Shows & events", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                cur?.let { "Selling at ${it.name} today" } ?: if (evs.isEmpty()) "Sales, costs and reports for each show" else "${evs.size} event(s) · tap to see totals",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text("›", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }

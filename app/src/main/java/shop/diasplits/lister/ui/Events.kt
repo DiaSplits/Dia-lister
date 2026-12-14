@@ -1,0 +1,468 @@
+package shop.diasplits.lister.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import shop.diasplits.lister.EventStore
+import shop.diasplits.lister.EventStore.Companion.money
+import shop.diasplits.lister.Expense
+import shop.diasplits.lister.Gemini
+import shop.diasplits.lister.Images
+import shop.diasplits.lister.ShowEvent
+import shop.diasplits.lister.Store
+import java.io.File
+import kotlin.math.roundToLong
+
+// ---------------------------------------------------------------- list of shows
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EventsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val es = remember { EventStore.get(ctx) }
+    val events by es.events.collectAsState()
+    val sales by es.sales.collectAsState()
+    var newDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("Shows & events") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } },
+                actions = {
+                    if (events.isNotEmpty()) IconButton(onClick = { es.export(ctx, events) }) { Icon(Icons.Filled.Share, "Export all") }
+                },
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { newDialog = true }, shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+                icon = { Icon(Icons.Filled.Add, null) }, text = { Text("New event") },
+            )
+        },
+    ) { pad ->
+        LazyColumn(
+            Modifier.padding(pad).fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (events.isEmpty()) item {
+                Text(
+                    "No events yet. When you make your first market sale of the day, the app asks which event you're at. " +
+                        "You can also add one here and log hotel, gas and other costs ahead of time.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp),
+                )
+            }
+            items(events, key = { it.id }) { e ->
+                val s = sales.filter { it.eventId == e.id }
+                val total = s.sumOf { it.totalCents }
+                val exp = e.expenses.sumOf { it.amountCents }
+                val days = s.map { EventStore.dayKey(it.time) }.distinct().sorted()
+                Card(
+                    onClick = { onOpen(e.id) }, shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                    elevation = CardDefaults.cardElevation(0.dp), modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(e.name, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            listOfNotNull(e.location.ifBlank { null }, if (days.isNotEmpty()) dateRange(s.minOf { it.time }, s.maxOf { it.time }) else null)
+                                .joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Stat("Sales", money(total), Modifier.weight(1f))
+                            Stat("Costs", money(exp), Modifier.weight(1f))
+                            Stat("Profit", money(total - exp), Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (newDialog) {
+        EventFormDialog(null, onDismiss = { newDialog = false }) { name, loc ->
+            val e = ShowEvent(name = name, location = loc); es.upsertEvent(e); newDialog = false; onOpen(e.id)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- one show
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val es = remember { EventStore.get(ctx) }
+    val events by es.events.collectAsState()
+    val allSales by es.sales.collectAsState()
+    val e = events.firstOrNull { it.id == eventId }
+    var editDialog by remember { mutableStateOf(false) }
+    var expenseDialog by remember { mutableStateOf<Expense?>(null) }
+    var newExpense by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    if (e == null) { onBack(); return }
+    val sales = allSales.filter { it.eventId == eventId }.sortedByDescending { it.time }
+    val cash = sales.filter { it.method == "cash" }.sumOf { it.totalCents }
+    val card = sales.filter { it.method != "cash" }.sumOf { it.totalCents }
+    val exp = e.expenses.sumOf { it.amountCents }
+    val days = es.dailyTotals(eventId)
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text(e.name, maxLines = 1) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } },
+                actions = {
+                    IconButton(onClick = { es.export(ctx, listOf(e)) }) { Icon(Icons.Filled.Share, "Export") }
+                    IconButton(onClick = { editDialog = true }) { Icon(Icons.Filled.Edit, "Edit") }
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Delete") }
+                },
+            )
+        },
+    ) { pad ->
+        LazyColumn(
+            Modifier.padding(pad).fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 40.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Text(e.location.ifBlank { "No location" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (sales.isNotEmpty()) Text(dateRange(sales.minOf { it.time }, sales.maxOf { it.time }), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // Summary
+            item {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp)) {
+                        Text("Total sales", style = MaterialTheme.typography.titleMedium)
+                        Text(money(cash + card), style = MaterialTheme.typography.displaySmall)
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Stat("Cash", money(cash), Modifier.weight(1f), light = true)
+                            Stat("Card", money(card), Modifier.weight(1f), light = true)
+                        }
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Stat("Costs", money(exp), Modifier.weight(1f), light = true)
+                            Stat("Profit", money(cash + card - exp), Modifier.weight(1f), light = true)
+                        }
+                        Text(
+                            "${sales.sumOf { it.itemCount }} items · ${sales.size} sales" +
+                                (sales.sumOf { it.taxCents }.takeIf { it > 0 }?.let { " · ${money(it)} tax collected" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp),
+                        )
+                    }
+                }
+            }
+            // By day
+            if (days.isNotEmpty()) {
+                item { SectionTitle("Sales by day") }
+                items(days, key = { it.day }) { d ->
+                    WhiteCard {
+                        Text(d.day, fontWeight = FontWeight.Bold)
+                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Stat("Cash", money(d.cashCents), Modifier.weight(1f))
+                            Stat("Card", money(d.cardCents), Modifier.weight(1f))
+                            Stat("Total", money(d.totalCents), Modifier.weight(1f))
+                        }
+                        Text("${d.items} items · ${d.sales} sales", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+            // Expenses
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionTitle("Costs", Modifier.weight(1f))
+                    TextButton(onClick = { newExpense = true }) { Text("+ Add cost") }
+                }
+            }
+            if (e.expenses.isEmpty()) item {
+                Text("Add hotel, gas, tolls, table fees and more. You can snap or upload a receipt and the AI fills in the amount.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(e.expenses, key = { it.id }) { x ->
+                Card(
+                    onClick = { expenseDialog = x }, shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                    elevation = CardDefaults.cardElevation(0.dp), modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (x.receipt != null) {
+                            AsyncImage(File(x.receipt), null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(x.category, fontWeight = FontWeight.Bold)
+                            Text(listOf(EventStore.dayLabel(x.date), x.note).filter { it.isNotBlank() }.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(money(x.amountCents), style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+            // Every sale
+            if (sales.isNotEmpty()) {
+                item { SectionTitle("Every sale") }
+                items(sales, key = { it.id }) { s ->
+                    WhiteCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${EventStore.dayLabel(s.time).substringBefore(",")} ${EventStore.timeLabel(s.time)} · ${if (s.method == "cash") "Cash" else "Card"}",
+                                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                            )
+                            Text(money(s.totalCents), style = MaterialTheme.typography.titleMedium)
+                        }
+                        s.lines.forEach { l ->
+                            Text("${l.qty}× ${l.name} — ${money(l.priceCents)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (s.taxCents > 0) Text("Tax ${money(s.taxCents)}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+
+    if (editDialog) {
+        EventFormDialog(e, onDismiss = { editDialog = false }) { name, loc ->
+            es.upsertEvent(e.copy(name = name, location = loc)); editDialog = false
+        }
+    }
+    if (newExpense || expenseDialog != null) {
+        ExpenseDialog(store, eventId, expenseDialog, onDismiss = { newExpense = false; expenseDialog = null })
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete ${e.name}?") },
+            text = { Text("This deletes the event and its costs. Its sales stay in the app but won't belong to an event. Export first if you want a copy.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; es.deleteEvent(eventId); onBack() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+// ---------------------------------------------------------------- dialogs
+
+@Composable
+fun EventFormDialog(existing: ShowEvent?, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var loc by remember { mutableStateOf(existing?.location ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "New event" else "Edit event") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Event name") }, placeholder = { Text("e.g. Tekko 2027") }, singleLine = true)
+                OutlinedTextField(loc, { loc = it }, label = { Text("Location") }, placeholder = { Text("e.g. Pittsburgh, PA") }, singleLine = true)
+            }
+        },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim(), loc.trim()) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Asked at the first market sale of the day: which event are you at? */
+@Composable
+fun EventPickerDialog(onPicked: (String?) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val es = remember { EventStore.get(ctx) }
+    val recent = es.events.value.take(4)
+    var name by remember { mutableStateOf("") }
+    var loc by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("What event are you selling at?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (recent.isNotEmpty()) {
+                    Text("Continue an event (multi-day shows):", style = MaterialTheme.typography.bodySmall)
+                    recent.forEach { e ->
+                        OutlinedButton(onClick = { es.setCurrent(e.id); onPicked(e.id) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(e.name + if (e.location.isNotBlank()) " · ${e.location}" else "", maxLines = 1)
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    Text("Or start a new one:", style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedTextField(name, { name = it }, label = { Text("Event name") }, placeholder = { Text("e.g. Tekko 2027") }, singleLine = true)
+                OutlinedTextField(loc, { loc = it }, label = { Text("Location") }, placeholder = { Text("e.g. Pittsburgh, PA") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            Button(enabled = name.isNotBlank(), onClick = {
+                val e = ShowEvent(name = name.trim(), location = loc.trim()); es.upsertEvent(e); es.setCurrent(e.id); onPicked(e.id)
+            }) { Text("Start event") }
+        },
+        dismissButton = { TextButton(onClick = { es.setCurrent(null); onPicked(null) }) { Text("Not at an event") } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ExpenseDialog(store: Store, eventId: String, existing: Expense?, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val es = remember { EventStore.get(ctx) }
+    val scope = rememberCoroutineScope()
+    var category by remember { mutableStateOf(existing?.category ?: "Hotel") }
+    var amount by remember { mutableStateOf(existing?.let { "%.2f".format(it.amountCents / 100.0) } ?: "") }
+    var note by remember { mutableStateOf(existing?.note ?: "") }
+    var date by remember { mutableStateOf(existing?.date ?: System.currentTimeMillis()) }
+    var receipt by remember { mutableStateOf(existing?.receipt) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true; msg = "Reading the receipt…"
+        scope.launch {
+            val path = withContext(Dispatchers.IO) { Images.importUri(ctx, uri) }
+            if (path == null) { busy = false; msg = "Couldn't open that image."; return@launch }
+            receipt = path
+            if (!Gemini.configured(store)) { busy = false; msg = "Saved the image. Add your Gemini key in Settings to read amounts automatically."; return@launch }
+            val r = withContext(Dispatchers.IO) { runCatching { Gemini.readReceipt(store, path) } }
+            r.onSuccess { info ->
+                info.amountCents?.let { amount = "%.2f".format(it / 100.0) }
+                category = info.category
+                if (info.note.isNotBlank()) note = info.note
+                info.date?.let { date = it }
+                msg = if (info.amountCents != null) "Filled in from the receipt. Check it looks right." else "Couldn't find a total. Type it in."
+            }.onFailure { msg = it.message }
+            busy = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(if (existing == null) "Add a cost" else "Edit cost") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (receipt == null) "📷 Upload receipt / booking screenshot" else "📷 Replace receipt image")
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Expense.CATEGORIES.forEach { c -> Pill(c, category == c) { category = c } }
+                }
+                OutlinedTextField(amount, { v -> amount = v.filter { it.isDigit() || it == '.' } }, label = { Text("Amount $") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true)
+                Text("Date: ${EventStore.dayLabel(date)}", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && (amount.toDoubleOrNull() ?: 0.0) > 0, onClick = {
+                val cents = ((amount.toDoubleOrNull() ?: 0.0) * 100).roundToLong()
+                es.addExpense(eventId, Expense(existing?.id ?: java.util.UUID.randomUUID().toString(), category, cents, note.trim(), date, receipt))
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (existing != null) TextButton(onClick = { es.deleteExpense(eventId, existing.id); onDismiss() }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+// ---------------------------------------------------------------- small pieces
+
+private fun dateRange(a: Long, b: Long): String {
+    val da = EventStore.dayLabel(a); val db = EventStore.dayLabel(b)
+    return if (da == db) da else "$da – $db"
+}
+
+@Composable
+private fun SectionTitle(t: String, modifier: Modifier = Modifier) {
+    Text(t, style = MaterialTheme.typography.titleLarge, modifier = modifier.padding(top = 8.dp))
+}
+
+@Composable
+private fun WhiteCard(content: @Composable () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp)) { content() }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String, modifier: Modifier = Modifier, light: Boolean = false) {
+    Surface(
+        color = if (light) Color.White.copy(alpha = 0.55f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(16.dp), modifier = modifier,
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            Text(value, style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}

@@ -101,6 +101,9 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
     var customDialog by remember { mutableStateOf(false) }
     var cashDialog by remember { mutableStateOf(false) }
     var cancelRequested by remember { mutableStateOf(false) }
+    val es = remember { shop.diasplits.lister.EventStore.get(ctx) }
+    var eventPrompt by remember { mutableStateOf(!es.pickedToday()) }
+    var eventName by remember { mutableStateOf(es.currentEvent()?.name) }
 
     val taxPct = store.str(K.SALES_TAX).toDoubleOrNull() ?: 0.0
     val subtotal = cart.sumOf { it.priceCents * it.qty }
@@ -156,14 +159,25 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
             .setPrompt("Scan a tag").setBeepEnabled(true).setOrientationLocked(false),
     )
 
-    suspend fun recordSale(method: String) {
+    suspend fun recordSale(label: String, method: String, paymentId: String? = null) {
         val sold = cart.toList()
+        val sub = sold.sumOf { it.priceCents * it.qty }
+        val t = (sub * taxPct / 100.0).roundToLong()
+        // Save the sale under today's event for daily cash/card totals and reports.
+        es.addSale(
+            shop.diasplits.lister.SaleRecord(
+                eventId = if (es.pickedToday()) es.currentEventId() else null,
+                method = method, subtotalCents = sub, taxCents = t, totalCents = sub + t,
+                lines = sold.map { shop.diasplits.lister.SaleLine(it.itemId, it.name, it.qty, it.priceCents) },
+                paymentId = paymentId,
+            ),
+        )
         for (l in sold) {
             val id = l.itemId ?: continue
             runCatching { SyncEngine.markSold(ctx, id, null, "%.2f".format(l.priceCents / 100.0), l.qty) }
         }
         cart.clear()
-        paidMsg = "✓ $method ${money(sold.sumOf { it.priceCents * it.qty } + tax)} · ${sold.sumOf { it.qty }} item(s) updated everywhere"
+        paidMsg = "✓ $label ${money(sub + t)} · ${sold.sumOf { it.qty }} item(s) updated everywhere"
     }
 
     fun charge() {
@@ -184,7 +198,7 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
                         error = "Cancelled."; break
                     }
                     when (val st = withContext(Dispatchers.IO) { runCatching { StripeTerminal.status(store, rid, pi) }.getOrDefault(StripeTerminal.ChargeStatus.Waiting) }) {
-                        StripeTerminal.ChargeStatus.Paid -> { status = "Updating stock…"; recordSale("Paid"); break }
+                        StripeTerminal.ChargeStatus.Paid -> { status = "Updating stock…"; recordSale("Paid", "card", pi); break }
                         is StripeTerminal.ChargeStatus.Failed -> { error = st.message + " Try again or use another card."; break }
                         StripeTerminal.ChargeStatus.Waiting -> {}
                     }
@@ -210,13 +224,16 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
                     Column {
                         Text("Market checkout")
                         Text(
-                            if (readerName.isNotBlank()) "Reader: $readerName" else "Finding your reader…",
+                            (eventName?.let { "$it · " } ?: "") + if (readerName.isNotBlank()) "Reader: $readerName" else "Finding your reader…",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 },
                 navigationIcon = { IconButton(onClick = onBack, enabled = !charging) { Icon(Icons.Filled.ArrowBack, "Back") } },
-                actions = { if (cart.isNotEmpty() && !charging) TextButton(onClick = { cart.clear(); paidMsg = null }) { Text("Clear") } },
+                actions = {
+                    if (!charging) TextButton(onClick = { eventPrompt = true }) { Text(if (eventName == null) "Event" else "Change") }
+                    if (cart.isNotEmpty() && !charging) TextButton(onClick = { cart.clear(); paidMsg = null }) { Text("Clear") }
+                },
             )
         },
     ) { pad ->
@@ -321,6 +338,13 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
         }
     }
 
+    if (eventPrompt) {
+        EventPickerDialog(
+            onPicked = { id -> eventName = es.event(id)?.name; eventPrompt = false },
+            onDismiss = { eventPrompt = false },
+        )
+    }
+
     if (customDialog) {
         var amt by remember { mutableStateOf("") }
         var label by remember { mutableStateOf("") }
@@ -355,7 +379,7 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
                     cashDialog = false
                     scope.launch {
                         readerId?.let { rid -> withContext(Dispatchers.IO) { StripeTerminal.clearDisplay(store, rid) } }
-                        recordSale("Cash")
+                        recordSale("Cash", "cash")
                     }
                 }) { Text("Yes, record sale") }
             },

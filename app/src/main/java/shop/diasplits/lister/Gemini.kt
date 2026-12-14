@@ -72,6 +72,32 @@ object Gemini {
         return sb.toString()
     }
 
+    data class ReceiptInfo(val amountCents: Long?, val category: String, val note: String, val date: Long?)
+
+    /** Reads a hotel booking, gas or toll receipt screenshot. Blocking. */
+    fun readReceipt(store: Store, path: String): ReceiptInfo {
+        val cats = Expense.CATEGORIES.joinToString(", ")
+        val prompt = """
+            This is a screenshot or photo of a receipt or booking for a small business selling at a convention.
+            Find the TOTAL amount actually charged or due, including taxes and fees (for a hotel: the full stay total, not the nightly rate).
+            Reply with JSON only:
+            {"amount_usd": number or null, "category": one of [$cats], "vendor": "business name", "date": "YYYY-MM-DD" (check-in date for hotels) or null,
+             "note": "short note, e.g. 'Hilton Garden Inn, 3 nights' or 'Shell, 12.4 gal'"}
+        """.trimIndent()
+        val b64 = Base64.encodeToString(Images.jpegBytes(path, 1600, 85), Base64.NO_WRAP)
+        val parts = JSONArray()
+            .put(JSONObject().put("text", prompt))
+            .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", b64)))
+        val o = JSONObject(extractJson(generate(store, parts, true)))
+        val amt = o.opt("amount_usd").let { (it as? Number)?.toDouble() ?: it?.toString()?.replace("$", "")?.replace(",", "")?.toDoubleOrNull() }
+        val cat = o.optString("category").let { c -> Expense.CATEGORIES.firstOrNull { it.equals(c, true) } ?: "Other" }
+        val date = o.optString("date").takeIf { it.matches(Regex("""\d{4}-\d{2}-\d{2}""")) }?.let {
+            runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(it)?.time }.getOrNull()
+        }
+        val note = o.optString("note").ifBlank { o.optString("vendor") }
+        return ReceiptInfo(amt?.let { Math.round(it * 100) }, cat, note.take(80), date)
+    }
+
     /** Short price-tag names for many items in one request (keeps under Gemini's per-minute limit). Blocking. */
     fun shortNames(store: Store, items: List<Item>): Map<String, String> {
         if (items.isEmpty()) return emptyMap()

@@ -33,6 +33,8 @@ sealed interface Screen {
     data object Inventory : Screen
     data object Settings : Screen
     data object Checkout : Screen
+    data object Events : Screen
+    data class EventDetail(val id: String) : Screen
     data class Edit(val itemId: String?) : Screen
     data class Web(val mode: WebMode, val platform: Platform?, val url: String, val itemId: String? = null) : Screen
 }
@@ -106,8 +108,11 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
             onOpen = { push(Screen.Edit(it)) },
             onSettings = { push(Screen.Settings) },
             onCheckout = { push(Screen.Checkout) },
+            onEvents = { push(Screen.Events) },
         )
         Screen.Checkout -> shop.diasplits.lister.ui.CheckoutScreen(store = store, onBack = { pop() })
+        Screen.Events -> shop.diasplits.lister.ui.EventsScreen(onBack = { pop() }, onOpen = { push(Screen.EventDetail(it)) })
+        is Screen.EventDetail -> shop.diasplits.lister.ui.EventDetailScreen(store = store, eventId = s.id, onBack = { pop() })
         Screen.Settings -> SettingsScreen(
             store = store,
             onBack = { pop() },
