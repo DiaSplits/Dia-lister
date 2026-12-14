@@ -102,7 +102,16 @@ object Wix {
     /** Hides the product and sets stock to 0. */
     fun delist(s: Store, pid: String) {
         runCatching { setQuantity(s, pid, 0) }
-        send(req(s, "/stores/v1/products/$pid"), "PATCH", JSONObject().put("product", JSONObject().put("visible", false)))
+        try {
+            send(req(s, "/stores/v1/products/$pid"), "PATCH", JSONObject().put("product", JSONObject().put("visible", false)))
+        } catch (e: Exception) {
+            // Newer catalog (V3): updates need the product's current revision.
+            val rev = getV3(s, pid).optString("revision")
+            send(
+                req(s, "/stores/v3/products/$pid"), "PATCH",
+                JSONObject().put("product", JSONObject().put("revision", rev).put("visible", false)),
+            )
+        }
     }
 
     private fun iso(ms: Long): String =
@@ -170,11 +179,67 @@ object Wix {
         )
     }
 
-    fun product(s: Store, pid: String): Product =
-        parseProduct(send(req(s, "/stores/v1/products/$pid"), "GET", null).getJSONObject("product"))
+    private fun parseV3(p: JSONObject): Product {
+        val imgs = mutableListOf<String>()
+        fun addMedia(m: JSONObject?) {
+            if (m == null) return
+            val u = m.optJSONObject("image")?.optString("url")?.ifBlank { null } ?: m.optString("url").ifBlank { null }
+            if (u != null && u !in imgs) imgs += u
+        }
+        val media = p.optJSONObject("media")
+        addMedia(media?.optJSONObject("main"))
+        val items = media?.optJSONObject("itemsInfo")?.optJSONArray("items")
+        if (items != null) for (j in 0 until items.length()) addMedia(items.optJSONObject(j))
+        val desc = p.optString("plainDescription")
+            .replace(Regex("(?i)<br\\s*/?>|</p>"), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+            .replace(Regex("\n{3,}"), "\n\n").trim()
+        val price = p.optJSONObject("actualPriceRange")?.optJSONObject("minValue")?.optString("amount")?.toDoubleOrNull() ?: 0.0
+        val status = p.optJSONObject("inventory")?.optString("availabilityStatus") ?: "IN_STOCK"
+        return Product(
+            id = p.getString("id"), name = p.optString("name"), description = desc, price = price,
+            images = imgs.take(8), visible = p.optBoolean("visible", true), inStock = status != "OUT_OF_STOCK",
+        )
+    }
 
-    /** Every product in the store. */
-    fun allProducts(s: Store): List<Product> {
+    private val V3_FIELDS = listOf("PLAIN_DESCRIPTION", "MEDIA_ITEMS_INFO")
+
+    private fun getV3(s: Store, pid: String): JSONObject {
+        val q = V3_FIELDS.joinToString("&") { "fields=$it" }
+        return send(req(s, "/stores/v3/products/$pid?$q"), "GET", null).getJSONObject("product")
+    }
+
+    fun product(s: Store, pid: String): Product =
+        try { parseV3(getV3(s, pid)) } catch (e: Exception) {
+            parseProduct(send(req(s, "/stores/v1/products/$pid"), "GET", null).getJSONObject("product"))
+        }
+
+    /** Every product, using Wix's newer catalog (V3). */
+    private fun allProductsV3(s: Store): List<Product> {
+        val out = mutableListOf<Product>()
+        var cursor: String? = null
+        do {
+            val paging = JSONObject().put("limit", 100)
+            if (cursor != null) paging.put("cursor", cursor)
+            val body = JSONObject()
+                .put("query", JSONObject().put("cursorPaging", paging))
+                .put("fields", org.json.JSONArray(V3_FIELDS))
+            val res = send(req(s, "/stores/v3/products/query"), "POST", body)
+            val arr = res.optJSONArray("products") ?: break
+            for (i in 0 until arr.length()) out += parseV3(arr.getJSONObject(i))
+            cursor = res.optJSONObject("pagingMetadata")?.optJSONObject("cursors")?.optString("next")?.ifBlank { null }
+        } while (cursor != null && arr.length() > 0)
+        return out
+    }
+
+    /** Every product in the store (newer catalog first, then the older one). */
+    fun allProducts(s: Store): List<Product> =
+        try { allProductsV3(s) } catch (e: Exception) {
+            try { allProductsV1(s) } catch (e2: Exception) { throw e }
+        }
+
+    private fun allProductsV1(s: Store): List<Product> {
         val out = mutableListOf<Product>()
         var offset = 0
         while (true) {
