@@ -51,6 +51,21 @@ object Gemini {
         return sb.toString()
     }
 
+    /** A short price-tag name, focused on the character. Blocking. */
+    fun shortName(store: Store, title: String, description: String): String {
+        val prompt = """
+            Write a very short name for a price tag on this anime/idol merchandise item.
+            Rules: at most 26 characters. Lead with the character's name (short form fans use, e.g. "Miku", "Gojo", "Nezuko").
+            Then add the most useful identifier: product line, version or type (e.g. "Luminasta 16th", "Pop Up Parade", "Acrylic Stand", "Nendoroid").
+            Separate parts with " · ". No price, no brand of the shop, no quotes, no emoji. Reply with the name only.
+
+            Listing title: $title
+            Description: ${description.take(600)}
+        """.trimIndent()
+        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = false)
+        return raw.lines().firstOrNull { it.isNotBlank() }.orEmpty().trim().trim('"', '\'', '*').take(32)
+    }
+
     private fun extractJson(raw: String): String {
         val a = raw.indexOf('{')
         val b = raw.lastIndexOf('}')

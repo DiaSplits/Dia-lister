@@ -113,6 +113,7 @@ fun EditScreen(
     var price by remember { mutableStateOf(base.price) }
     var qty by remember { mutableStateOf(base.quantity.toString()) }
     var qtyEdited by remember { mutableStateOf(false) }
+    var tagName by remember { mutableStateOf(base.tagName) }
     var condition by remember { mutableStateOf(base.condition) }
     var brand by remember { mutableStateOf(base.brand) }
     var category by remember { mutableStateOf(base.category) }
@@ -149,7 +150,7 @@ fun EditScreen(
         return latest.copy(
             photos = photos, title = title.trim(), description = desc.trim(), price = price.trim(),
             condition = condition, brand = brand.trim(), category = category, searchQuery = query.trim(),
-            aiTitle = aiTitle, aiDescription = aiDesc, quantity = q,
+            aiTitle = aiTitle, aiDescription = aiDesc, quantity = q, tagName = tagName.trim(),
         )
     }
 
@@ -168,6 +169,18 @@ fun EditScreen(
         Learning.recordFinal(ctx, it)
         scope.launch(Dispatchers.IO) { runCatching { Learning.maybeRefreshNotes(ctx) } }
         return it
+    }
+
+    fun printLabels(kind: shop.diasplits.lister.Barcodes.Kind) {
+        scope.launch {
+            busy = "Preparing labels…"
+            val ready = withContext(Dispatchers.IO) {
+                store.get(itemId)?.let { shop.diasplits.lister.Barcodes.ensureTagNames(store, listOf(it)) }.orEmpty()
+            }
+            ready.firstOrNull()?.let { tagName = it.tagName }
+            busy = null
+            shop.diasplits.lister.Barcodes.share(ctx, ready, kind)
+        }
     }
 
     fun leave() {
@@ -507,17 +520,35 @@ fun EditScreen(
             }
             if (saved != null) {
                 Text("Labels (50 × 30 mm, print with Print Master)", style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = tagName, onValueChange = { tagName = it.take(32) },
+                        label = { Text("Short name for tags") },
+                        placeholder = { Text("e.g. Miku · Luminasta 16th") },
+                        singleLine = true, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(enabled = busy == null, onClick = {
+                        scope.launch {
+                            busy = "Writing a short name…"
+                            val r = withContext(Dispatchers.IO) {
+                                runCatching { shop.diasplits.lister.Gemini.shortName(store, title, desc) }
+                            }
+                            r.onSuccess { tagName = it }.onFailure { error = it.message }
+                            busy = null
+                        }
+                    }) { Text("✨ AI") }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { save(); store.get(itemId)?.let { shop.diasplits.lister.Barcodes.share(ctx, listOf(it), shop.diasplits.lister.Barcodes.Kind.PRICE) } },
+                        onClick = { save(); printLabels(shop.diasplits.lister.Barcodes.Kind.PRICE) },
                         modifier = Modifier.weight(1f),
                     ) { Text("Price tag") }
                     OutlinedButton(
-                        onClick = { save(); store.get(itemId)?.let { shop.diasplits.lister.Barcodes.share(ctx, listOf(it), shop.diasplits.lister.Barcodes.Kind.BARCODE) } },
+                        onClick = { save(); printLabels(shop.diasplits.lister.Barcodes.Kind.BARCODE) },
                         modifier = Modifier.weight(1f),
                     ) { Text("Barcode") }
                     Button(
-                        onClick = { save(); store.get(itemId)?.let { shop.diasplits.lister.Barcodes.share(ctx, listOf(it), shop.diasplits.lister.Barcodes.Kind.BOTH) } },
+                        onClick = { save(); printLabels(shop.diasplits.lister.Barcodes.Kind.BOTH) },
                         modifier = Modifier.weight(1f),
                     ) { Text("Both") }
                 }

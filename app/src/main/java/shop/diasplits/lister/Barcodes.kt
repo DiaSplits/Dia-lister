@@ -54,7 +54,8 @@ object Barcodes {
             color = Color.BLACK; textSize = 22f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val titleW = (W - 2 * pad - priceW).toInt().coerceAtLeast(120)
-        val layout = StaticLayout.Builder.obtain(item.title.ifBlank { "Item" }, 0, item.title.ifBlank { "Item" }.length, tp, titleW)
+        val shown = item.tagName.ifBlank { item.title.ifBlank { "Item" } }
+        val layout = StaticLayout.Builder.obtain(shown, 0, shown.length, tp, titleW)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setMaxLines(2)
             .setEllipsize(TextUtils.TruncateAt.END)
@@ -95,10 +96,12 @@ object Barcodes {
         val brand = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 34f; typeface = bold }
         c.drawText("DIA SPLITS", 72f, 48f, brand)
 
-        // Item name, one line
-        val np = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 18f; typeface = bold }
-        val name = TextUtils.ellipsize(item.title.ifBlank { "Item" }, np, W - 28f, TextUtils.TruncateAt.END).toString()
-        c.drawText(name, 14f, 86f, np)
+        // Short name, one line, shrunk to fit before cutting off
+        val np = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 22f; typeface = bold }
+        val full = item.tagName.ifBlank { item.title.ifBlank { "Item" } }
+        while (np.measureText(full) > W - 28f && np.textSize > 15f) np.textSize -= 1f
+        val name = TextUtils.ellipsize(full, np, W - 28f, TextUtils.TruncateAt.END).toString()
+        c.drawText(name, 14f, 87f, np)
 
         // Price: as large as fits the bottom area
         val price = item.price.takeIf { it.isNotBlank() }?.let { "$" + it.removeSuffix(".00") } ?: ""
@@ -120,6 +123,16 @@ object Barcodes {
         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 3f }
         c.drawRoundRect(3f, 3f, W - 3f, H - 3f, 16f, 16f, border)
         return bmp
+    }
+
+    /** Fills in missing short tag names with the AI (falls back to a trimmed title). Blocking: run off the main thread. */
+    fun ensureTagNames(store: Store, items: List<Item>): List<Item> = items.map { item ->
+        if (item.tagName.isNotBlank()) return@map item
+        val short = if (Gemini.configured(store)) {
+            runCatching { Gemini.shortName(store, item.title, item.description) }.getOrNull()?.ifBlank { null }
+        } else null
+        val name = short ?: item.title.split(" - ", " | ", " – ").take(2).joinToString(" · ").take(28)
+        store.update(item.id) { it.copy(tagName = name) } ?: item.copy(tagName = name)
     }
 
     enum class Kind { BARCODE, PRICE, BOTH }

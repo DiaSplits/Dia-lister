@@ -73,6 +73,8 @@ data class Item(
     val quantity: Int = 1,
     /** Units sold so far. */
     val soldCount: Int = 0,
+    /** Short name for price tags, focused on the character. */
+    val tagName: String = "",
 ) {
     fun listing(p: Platform): PlatformListing = platforms[p] ?: PlatformListing()
     fun withListing(p: Platform, l: PlatformListing): Item = copy(platforms = platforms + (p to l))
@@ -100,6 +102,7 @@ data class Item(
         o.put("soldPrice", soldPrice)
         o.put("quantity", quantity)
         o.put("soldCount", soldCount)
+        o.put("tagName", tagName)
         return o
     }
 
@@ -137,6 +140,7 @@ data class Item(
                 soldPrice = o.optString("soldPrice"),
                 quantity = o.optInt("quantity", if (o.optBoolean("sold")) 0 else 1),
                 soldCount = o.optInt("soldCount", if (o.optBoolean("sold")) 1 else 0),
+                tagName = o.optString("tagName"),
             )
         }
     }

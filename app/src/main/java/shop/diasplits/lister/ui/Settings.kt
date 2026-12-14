@@ -197,7 +197,12 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                     onClick = {
                         val inStock = store.items.value.filter { !it.sold }
                         if (inStock.isEmpty()) msg = "No items in stock to label."
-                        else shop.diasplits.lister.Barcodes.share(ctx, inStock, kind)
+                        else scope.launch {
+                            msg = "Preparing labels…"
+                            val ready = withContext(Dispatchers.IO) { shop.diasplits.lister.Barcodes.ensureTagNames(store, inStock) }
+                            msg = null
+                            shop.diasplits.lister.Barcodes.share(ctx, ready, kind)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(label) }
