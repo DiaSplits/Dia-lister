@@ -217,9 +217,10 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = diaBarColors(),
                 title = {
                     Column {
                         Text("Market checkout")

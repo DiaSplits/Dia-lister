@@ -101,6 +101,13 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
     val top = stack.last()
     // A fresh screen for every step (so Depop opens in a new browser after Mercari).
     // Edit screens keep their state when a new item gets its ID.
+    val backdrop = when (top) {
+        Screen.Inventory -> shop.diasplits.lister.ui.Backdrop.HEARTS
+        Screen.Checkout -> shop.diasplits.lister.ui.Backdrop.DOTS
+        is Screen.Web -> shop.diasplits.lister.ui.Backdrop.PLAIN
+        else -> shop.diasplits.lister.ui.Backdrop.SOFT
+    }
+    shop.diasplits.lister.ui.DiaBackdrop(backdrop) {
     key(stack.size, if (top is Screen.Edit) Screen.Edit::class else top) {
     when (val s = top) {
         Screen.Inventory -> InventoryScreen(
@@ -167,6 +174,7 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
                 }
             },
         )
+    }
     }
     }
 }

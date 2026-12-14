@@ -21,9 +21,9 @@ import androidx.compose.ui.unit.sp
 /** Extra colors the home screen uses that Material doesn't name. */
 object Dia {
     val cream = Color(0xFFFFF6EC)
-    val maroon = Color(0xFF8E1F45)
-    val pink = Color(0xFFF7A8BF)
-    val blush = Color(0xFFFBD3DE)
+    val maroon = Color(0xFFA8235A)
+    val pink = Color(0xFFF9BCD1)
+    val blush = Color(0xFFFFD9E6)
     val card = Color.White
 }
 
@@ -70,7 +70,7 @@ private val DiaLight = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Dia.pink,
     onPrimaryContainer = Color(0xFF3A0A1A),
-    secondary = Color(0xFFD7385E),
+    secondary = Color(0xFFE0457B),
     onSecondary = Color.White,
     secondaryContainer = Dia.blush,
     onSecondaryContainer = Color(0xFF5E0B22),
@@ -78,19 +78,19 @@ private val DiaLight = lightColorScheme(
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFFFDADF),
     onTertiaryContainer = Color(0xFF4A0614),
-    background = Dia.cream,
+    background = Color(0xFFFDE4EE),
     onBackground = Color(0xFF241417),
-    surface = Dia.cream,
+    surface = Color(0xFFFFF7FA),
     onSurface = Color(0xFF241417),
-    surfaceVariant = Color(0xFFF8E6E3),
-    onSurfaceVariant = Color(0xFF6B5054),
+    surfaceVariant = Color(0xFFFBE3EB),
+    onSurfaceVariant = Color(0xFF6E4A58),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFFFFAF5),
-    surfaceContainer = Color(0xFFFFF1E6),
+    surfaceContainerLow = Color(0xFFFFF7FA),
+    surfaceContainer = Color(0xFFFFF0F5),
     surfaceContainerHigh = Color.White,
     surfaceContainerHighest = Color.White,
-    outline = Color(0xFFD9A1AE),
-    outlineVariant = Color(0xFFF1D6D2),
+    outline = Color(0xFFEBA3BC),
+    outlineVariant = Color(0xFFF6D3DF),
     error = Color(0xFFB3261E),
 )
 
@@ -119,7 +119,8 @@ private val DiaDark = darkColorScheme(
 @Composable
 fun DiaTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DiaDark else DiaLight,
+        // Always the pink look; the wallpapers are made for it.
+        colorScheme = DiaLight,
         typography = DiaType,
         shapes = DiaShapes,
         content = content,

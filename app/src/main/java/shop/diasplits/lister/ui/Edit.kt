@@ -260,8 +260,10 @@ fun EditScreen(
     val item = saved ?: base
 
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = diaBarColors(),
                 title = { Text(if (itemIdArg == null) "New listing" else "Listing") },
                 navigationIcon = { IconButton(onClick = { leave() }) { Icon(Icons.Filled.ArrowBack, "Back") } },
                 actions = {

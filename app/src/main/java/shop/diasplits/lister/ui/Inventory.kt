@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.paint
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -111,12 +112,17 @@ fun InventoryScreen(
         syncing = true
         scope.launch {
             lastMsg = try { SyncEngine.run(ctx) } catch (e: Exception) { "Check failed: ${e.message}" }
+            // Also look for a new version of the app.
+            val found = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) }.getOrNull() }
+            update = found
+            if (found != null) { lastMsg += " · Update ${found.versionName} is ready!"; showUpdate = true }
+            else lastMsg += " · App is up to date."
             syncing = false
         }
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onNew,
@@ -198,7 +204,12 @@ fun InventoryScreen(
                     shape = RoundedCornerShape(28.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(Modifier.padding(20.dp)) {
+                    Column(
+                        Modifier.paint(
+                            painterResource(R.drawable.bg_clouds), sizeToIntrinsics = false,
+                            alignment = Alignment.BottomCenter, contentScale = ContentScale.Crop,
+                        ).padding(20.dp),
+                    ) {
                         Text("Live right now", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                         Text("$live", style = MaterialTheme.typography.displayMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -300,7 +311,10 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 @Composable
 private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(color = Color.White.copy(alpha = 0.55f), shape = RoundedCornerShape(18.dp), modifier = modifier) {
+    Surface(
+        color = Color.White.copy(alpha = 0.9f), shape = RoundedCornerShape(18.dp), modifier = modifier,
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF4A6BD)),
+    ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(label, style = MaterialTheme.typography.bodySmall)
             Text(value, style = MaterialTheme.typography.titleLarge)

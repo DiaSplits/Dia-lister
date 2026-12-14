@@ -128,8 +128,10 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
     }
 
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = diaBarColors(),
                 title = { Text("Settings") },
                 navigationIcon = { IconButton(onClick = { saveAll(); onBack() }) { Icon(Icons.Filled.ArrowBack, "Back") } },
                 actions = { TextButton(onClick = { saveAll() }) { Text("Save") } },

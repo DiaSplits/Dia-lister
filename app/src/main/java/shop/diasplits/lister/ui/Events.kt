@@ -87,9 +87,10 @@ fun EventsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     var newDialog by remember { mutableStateOf(false) }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = diaBarColors(),
                 title = { Text("Shows & events") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } },
                 actions = {
@@ -189,9 +190,10 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
     val days = es.dailyTotals(eventId)
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = diaBarColors(),
                 title = { Text(e.name, maxLines = 1) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } },
                 actions = {
