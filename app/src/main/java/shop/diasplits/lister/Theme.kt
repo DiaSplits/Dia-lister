@@ -58,8 +58,8 @@ val DiaType = Typography(
 )
 
 val DiaShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
+    extraSmall = RoundedCornerShape(16.dp),
+    small = RoundedCornerShape(18.dp),
     medium = RoundedCornerShape(20.dp),
     large = RoundedCornerShape(26.dp),
     extraLarge = RoundedCornerShape(32.dp),

@@ -242,6 +242,7 @@ fun EditScreen(
                 if (s.condition.isNotBlank()) condition = CONDITIONS.firstOrNull { it.equals(s.condition, true) } ?: s.condition
                 category = s.category
                 query = s.searchQuery
+                if (s.tagName.isNotBlank()) tagName = s.tagName
                 aiEstimate = s.priceEstimate
                 aiNotes = listOf(
                     if (s.confidence.isNotBlank()) "Confidence: ${s.confidence}" else "",
@@ -290,7 +291,7 @@ fun EditScreen(
             }
 
             // Photos
-            Text("Photos", style = MaterialTheme.typography.titleSmall)
+            CuteTitle("Photos")
             if (photos.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(photos) { i, p ->
@@ -347,7 +348,7 @@ fun EditScreen(
                 minLines = 5,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Text("Condition", style = MaterialTheme.typography.titleSmall)
+            CuteTitle("Condition", small = true)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CONDITIONS.forEach { c ->
                     FilterChip(selected = condition == c, onClick = { condition = c }, label = { Text(c) })
@@ -361,7 +362,7 @@ fun EditScreen(
 
             // Pricing
             HorizontalDivider()
-            Text("Price", style = MaterialTheme.typography.titleMedium)
+            CuteTitle("Price")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = price, onValueChange = { v -> price = v.filter { it.isDigit() || it == '.' } },
@@ -439,7 +440,7 @@ fun EditScreen(
 
             // Platforms
             HorizontalDivider()
-            Text("Post to", style = MaterialTheme.typography.titleMedium)
+            CuteTitle("Post to")
             Platform.values().forEach { p ->
                 val l = item.listing(p)
                 Column {
@@ -521,7 +522,8 @@ fun EditScreen(
                 }
             }
             if (saved != null) {
-                Text("Labels (40 × 30 mm, print with Print Master)", style = MaterialTheme.typography.titleSmall)
+                CuteTitle("Labels")
+                Text("40 × 30 mm · print with Print Master", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = tagName, onValueChange = { tagName = it.take(32) },

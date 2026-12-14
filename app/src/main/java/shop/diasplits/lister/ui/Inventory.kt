@@ -92,31 +92,6 @@ fun InventoryScreen(
     var syncing by remember { mutableStateOf(false) }
     var filter by remember { mutableIntStateOf(0) }
     var lastMsg by remember { mutableStateOf(store.str(K.LAST_SYNC_MSG)) }
-    var scannedId by remember { mutableStateOf<String?>(null) }
-    var scanMiss by remember { mutableStateOf<String?>(null) }
-    var marketMsg by remember { mutableStateOf<String?>(null) }
-    var marketBusy by remember { mutableStateOf(false) }
-
-    val scanner = rememberLauncherForActivityResult(ScanContract()) { r ->
-        val code = r.contents ?: return@rememberLauncherForActivityResult
-        val hit = Barcodes.find(store.items.value, code)
-        marketMsg = null
-        if (hit != null) scannedId = hit.id else scanMiss = code
-    }
-    fun scan() {
-        scanner.launch(
-            ScanOptions()
-                .setDesiredBarcodeFormats(ScanOptions.CODE_128, ScanOptions.QR_CODE)
-                .setPrompt("Scan an item's barcode")
-                .setBeepEnabled(true)
-                .setOrientationLocked(false),
-        )
-    }
-
-    val live = allItems.count { !it.sold }
-    val soldUnits = allItems.sumOf { it.soldCount }
-    val needsAction = allItems.count { i -> i.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR } }
-
     fun refresh() {
         if (syncing) return
         syncing = true
@@ -248,7 +223,7 @@ fun InventoryScreen(
 
             // Section title + filter pills
             item {
-                Text("Your listings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
+                CuteTitle("Your listings")
             }
             item {
                 Row(
@@ -263,72 +238,13 @@ fun InventoryScreen(
 
             if (shown.isEmpty()) {
                 item {
-                    Text(
-                        if (allItems.isEmpty()) "No listings yet. Tap New listing to snap or pick a photo." else "Nothing here yet.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
+                    if (allItems.isEmpty()) CuteEmpty("Your shelf is empty", "Tap New listing to snap your first item. The AI writes the listing for you.")
+                    else CuteEmpty("Nothing here", when (filter) { 1 -> "No sales yet. They're coming!"; 2 -> "All caught up, nothing needs you."; else -> "Nothing to show." })
                 }
             } else {
                 items(shown, key = { it.id }) { item -> ItemCard(item) { onOpen(item.id) } }
             }
         }
-    }
-    scannedId?.let { id ->
-        val item = allItems.firstOrNull { it.id == id }
-        if (item == null) { scannedId = null; return@let }
-        AlertDialog(
-            onDismissRequest = { if (!marketBusy) scannedId = null },
-            title = { Text(item.title.ifBlank { "Item" }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item.photos.firstOrNull()?.let {
-                        AsyncImage(
-                            model = File(it), contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(18.dp)),
-                        )
-                    }
-                    Text(
-                        (if (item.price.isNotBlank()) "$${item.price}" else "No price") +
-                            if (item.sold) " · Sold out" else " · ${item.quantity} in stock",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    if (marketBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    marketMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-                }
-            },
-            confirmButton = {
-                if (marketMsg == null && !item.sold) {
-                    Button(enabled = !marketBusy, onClick = {
-                        marketBusy = true
-                        scope.launch {
-                            val r = try {
-                                SyncEngine.notePendingInPerson(store, id)
-                                SyncEngine.markSold(ctx, id, null, "")
-                            } catch (e: Exception) { "Couldn't update: ${e.message}" }
-                            marketMsg = "✓ Sold 1. " + r.substringAfter(" — ", r)
-                            marketBusy = false
-                        }
-                    }) { Text("Sold 1") }
-                } else {
-                    Button(enabled = !marketBusy, onClick = { scannedId = null; marketMsg = null; scan() }) { Text("Scan next") }
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !marketBusy, onClick = { scannedId = null; marketMsg = null }) { Text("Close") }
-            },
-        )
-    }
-
-    scanMiss?.let { code ->
-        AlertDialog(
-            onDismissRequest = { scanMiss = null },
-            title = { Text("Not found") },
-            text = { Text("No item in DiaLister has the code $code.") },
-            confirmButton = { Button(onClick = { scanMiss = null; scan() }) { Text("Scan again") } },
-            dismissButton = { TextButton(onClick = { scanMiss = null }) { Text("Close") } },
-        )
     }
 }
 

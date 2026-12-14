@@ -17,13 +17,14 @@ data class Suggestion(
     val priceEstimate: Double?,
     val confidence: String,
     val notes: String,
+    val tagName: String = "",
 )
 
 object Gemini {
     fun configured(s: Store) = s.str(K.GEMINI_KEY).isNotBlank()
 
     /** Blocking. */
-    fun generate(store: Store, parts: JSONArray, json: Boolean): String {
+    fun generate(store: Store, parts: JSONArray, json: Boolean, maxTokens: Int = 2048): String {
         val key = store.str(K.GEMINI_KEY).trim()
         if (key.isBlank()) throw ApiException("Add your Gemini API key in Settings first.")
         val model = store.str(K.GEMINI_MODEL).trim().ifBlank { K.DEFAULT_MODEL }
@@ -31,20 +32,31 @@ object Gemini {
             "contents",
             JSONArray().put(JSONObject().put("role", "user").put("parts", parts)),
         )
-        val gen = JSONObject().put("temperature", 0.4)
+        // Keep each request lean: cap the answer length and skip "thinking" (these are simple tasks).
+        val gen = JSONObject().put("temperature", 0.4).put("maxOutputTokens", maxTokens)
         if (json) gen.put("responseMimeType", "application/json")
+        val noThinking = store.bool(K.GEMINI_NO_THINKING, true)
+        if (noThinking) gen.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         body.put("generationConfig", gen)
-        val req = Request.Builder()
+        fun build() = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
             .header("x-goog-api-key", key)
             .post(body.toString().toRequestBody(Http.JSON))
             .build()
+        var req = build()
         var attempt = 0
         var code: Int
         var text: String
         while (true) {
             val r = Http.call(req)
             code = r.first; text = r.second
+            // Some models don't accept the "no thinking" setting: remember that and resend without it.
+            if (code == 400 && noThinking && text.contains("thinking", ignoreCase = true) && gen.has("thinkingConfig")) {
+                store.setBool(K.GEMINI_NO_THINKING, false)
+                gen.remove("thinkingConfig")
+                req = build()
+                continue
+            }
             if (code != 429 || attempt >= 2) break
             // Too many requests: wait as long as Gemini asks (up to 40 s), then try again.
             val wait = Regex("""retry in ([0-9.]+)s""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
@@ -88,7 +100,7 @@ object Gemini {
         val parts = JSONArray()
             .put(JSONObject().put("text", prompt))
             .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", b64)))
-        val o = JSONObject(extractJson(generate(store, parts, true)))
+        val o = JSONObject(extractJson(generate(store, parts, true, maxTokens = 400)))
         val amt = o.opt("amount_usd").let { (it as? Number)?.toDouble() ?: it?.toString()?.replace("$", "")?.replace(",", "")?.toDoubleOrNull() }
         val cat = o.optString("category").let { c -> Expense.CATEGORIES.firstOrNull { it.equals(c, true) } ?: "Other" }
         val date = o.optString("date").takeIf { it.matches(Regex("""\d{4}-\d{2}-\d{2}""")) }?.let {
@@ -113,7 +125,7 @@ object Gemini {
             Items:
             $list
         """.trimIndent()
-        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true)
+        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 60 * items.size + 200)
         val arr = JSONObject(extractJson(raw)).optJSONArray("names") ?: return emptyMap()
         val out = mutableMapOf<String, String>()
         for (k in 0 until arr.length()) {
@@ -135,7 +147,7 @@ object Gemini {
             Listing title: $title
             Description: ${description.take(600)}
         """.trimIndent()
-        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = false)
+        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 60)
         return raw.lines().firstOrNull { it.isNotBlank() }.orEmpty().trim().trim('"', '\'', '*').take(32)
     }
 
@@ -162,13 +174,15 @@ object Gemini {
         if (notes.isNotBlank()) {
             sb.append("\nThe seller's writing-style rules (follow these closely):\n").append(notes).append("\n")
         }
-        val ex = store.examples().takeLast(6)
+        // Once style rules exist they carry most of the style, so send just 2 short examples (fewer tokens per request).
+        val ex = store.examples().takeLast(if (notes.isNotBlank()) 2 else 4)
+        val exLen = if (notes.isNotBlank()) 700 else 1000
         if (ex.isNotEmpty()) {
             sb.append("\nExamples of the seller's own finished listings. Match their tone, structure, length, emoji and hashtag use, and the details they always mention:\n")
             ex.forEachIndexed { i, e ->
                 sb.append("--- Example ${i + 1} ---\n")
                 if (e.title.isNotBlank()) sb.append("Title: ").append(e.title).append("\n")
-                sb.append(e.final.take(1500)).append("\n")
+                sb.append(e.final.take(exLen)).append("\n")
             }
         }
         sb.append(
@@ -181,6 +195,7 @@ object Gemini {
              "category": "short item type, e.g. Acrylic stand",
              "condition": "one of: New, Like new, Good, Fair, Poor",
              "search_query": "3-8 words that would find this EXACT item on eBay: character + product line + maker",
+             "tag_name": "price-tag name, max 26 characters, character first then product line, parts separated by ' · ' (e.g. 'Miku · Luminasta 16th')",
              "price_estimate_usd": number or null,
              "confidence": "high, medium or low",
              "notes": "anything you're unsure about"}
@@ -193,11 +208,12 @@ object Gemini {
     fun suggest(store: Store, photos: List<String>, hint: String): Suggestion {
         val parts = JSONArray()
         parts.put(JSONObject().put("text", prompt(store, hint)))
-        photos.take(4).forEach { p ->
-            val b64 = Base64.encodeToString(Images.jpegBytes(p, 1024, 80), Base64.NO_WRAP)
+        // 3 photos at 768 px: Gemini reads small images just as well and each costs far fewer tokens.
+        photos.take(3).forEach { p ->
+            val b64 = Base64.encodeToString(Images.jpegBytes(p, 768, 78), Base64.NO_WRAP)
             parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", b64)))
         }
-        val o = JSONObject(extractJson(generate(store, parts, true)))
+        val o = JSONObject(extractJson(generate(store, parts, true, maxTokens = 1500)))
         val est = o.opt("price_estimate_usd")
         return Suggestion(
             title = o.optString("title").take(80),
@@ -209,12 +225,13 @@ object Gemini {
             priceEstimate = (est as? Number)?.toDouble() ?: est?.toString()?.toDoubleOrNull(),
             confidence = o.optString("confidence"),
             notes = o.optString("notes"),
+            tagName = o.optString("tag_name").trim().take(32),
         )
     }
 
     /** Blocking. Summarizes how the seller writes, from her edits of AI drafts and her samples. */
     fun styleNotes(store: Store): String {
-        val ex = store.examples().takeLast(15)
+        val ex = store.examples().takeLast(10)
         if (ex.isEmpty()) return ""
         val sb = StringBuilder(
             "Below are resale listings written by one seller. Where an AI draft is shown, the seller rewrote it — pay close attention to what she changed, added and removed. " +
@@ -223,12 +240,12 @@ object Gemini {
         )
         ex.forEachIndexed { i, e ->
             sb.append("### Listing ${i + 1}\n")
-            if (e.aiDraft.isNotBlank()) sb.append("AI draft:\n").append(e.aiDraft.take(1200)).append("\n\n")
+            if (e.aiDraft.isNotBlank()) sb.append("AI draft:\n").append(e.aiDraft.take(700)).append("\n\n")
             sb.append("Her final:\n")
             if (e.title.isNotBlank()) sb.append("Title: ").append(e.title).append("\n")
-            sb.append(e.final.take(1500)).append("\n\n")
+            sb.append(e.final.take(900)).append("\n\n")
         }
-        return generate(store, JSONArray().put(JSONObject().put("text", sb.toString())), false).trim()
+        return generate(store, JSONArray().put(JSONObject().put("text", sb.toString())), false, maxTokens = 700).trim()
     }
 }
 
@@ -244,11 +261,11 @@ object Learning {
         Store.get(ctx).addExample(StyleExample(item.id, item.aiDescription, item.title, item.description))
     }
 
-    /** Blocking. Re-learns your style rules every 5 edited listings. */
+    /** Blocking. Re-learns your style rules every 8 edited listings. */
     fun maybeRefreshNotes(ctx: Context, force: Boolean = false) {
         val s = Store.get(ctx)
         if (!Gemini.configured(s)) return
-        if (!force && s.int(K.EDITS_SINCE_NOTES, 0) < 5) return
+        if (!force && s.int(K.EDITS_SINCE_NOTES, 0) < 8) return
         val notes = Gemini.styleNotes(s)
         if (notes.isNotBlank()) {
             s.setStr(K.STYLE_NOTES, notes)

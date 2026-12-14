@@ -309,8 +309,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
 
 @Composable
 private fun Section(t: String) {
-    HorizontalDivider(Modifier.padding(top = 8.dp))
-    Text(t, style = MaterialTheme.typography.titleMedium)
+    CuteTitle(t, Modifier.padding(top = 8.dp))
 }
 
 @Composable

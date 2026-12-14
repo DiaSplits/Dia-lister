@@ -23,6 +23,7 @@ object K {
     const val LAST_SYNC_MSG = "last_sync_msg"
     const val STYLE_NOTES = "style_notes"
     const val EDITS_SINCE_NOTES = "edits_since_notes"
+    const val GEMINI_NO_THINKING = "gemini_no_thinking"
     const val USER_AGENT = "user_agent"
     const val WIX_SEEN_ORDERS = "wix_seen_orders"
     const val STRIPE_KEY = "stripe_key"
