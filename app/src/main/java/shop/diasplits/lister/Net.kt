@@ -79,13 +79,13 @@ object Images {
     }
 
     /** Puts a copy in Pictures/DiaLister so you can also pick it by hand on any site. */
-    fun saveToGallery(ctx: Context, path: String) {
+    fun saveToGallery(ctx: Context, path: String, folder: String = "Pictures/DiaLister", name: String? = null) {
         if (Build.VERSION.SDK_INT < 29) return
         try {
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, File(path).name)
+                put(MediaStore.Images.Media.DISPLAY_NAME, name ?: File(path).name)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DiaLister")
+                put(MediaStore.Images.Media.RELATIVE_PATH, folder)
             }
             val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
             ctx.contentResolver.openOutputStream(uri)?.use { it.write(File(path).readBytes()) }

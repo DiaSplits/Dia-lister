@@ -429,7 +429,10 @@ fun ExpenseDialog(store: Store, eventId: String, existing: Expense?, onDismiss: 
         confirmButton = {
             TextButton(enabled = !busy && (amount.toDoubleOrNull() ?: 0.0) > 0, onClick = {
                 val cents = ((amount.toDoubleOrNull() ?: 0.0) * 100).roundToLong()
-                es.addExpense(eventId, Expense(existing?.id ?: java.util.UUID.randomUUID().toString(), category, cents, note.trim(), date, receipt))
+                val x = Expense(existing?.id ?: java.util.UUID.randomUUID().toString(), category, cents, note.trim(), date, receipt)
+                es.addExpense(eventId, x)
+                // A new receipt image goes to the phone's Pictures/DiaLister Receipts folder too.
+                if (receipt != null && receipt != existing?.receipt) scope.launch(Dispatchers.IO) { es.saveReceiptToPhone(ctx, eventId, x) }
                 onDismiss()
             }) { Text("Save") }
         },
@@ -465,16 +468,18 @@ fun rememberReceiptScanner(store: Store, eventId: () -> String?, onStatus: (Stri
                 onStatus("Reading receipt ${i + 1} of ${uris.size}…")
                 val path = withContext(Dispatchers.IO) { Images.importUri(ctx, u) } ?: run { unread++; return@forEachIndexed }
                 val info = if (Gemini.configured(store)) withContext(Dispatchers.IO) { runCatching { Gemini.readReceipt(store, path) }.getOrNull() } else null
-                if (info?.amountCents != null && info.amountCents > 0) {
-                    es.addExpense(id, Expense(category = info.category, amountCents = info.amountCents, note = info.note,
-                        date = info.date ?: System.currentTimeMillis(), receipt = path))
+                val x = if (info?.amountCents != null && info.amountCents > 0) {
                     added++; total += info.amountCents
+                    Expense(category = info.category, amountCents = info.amountCents, note = info.note,
+                        date = info.date ?: System.currentTimeMillis(), receipt = path)
                 } else {
-                    // Keep the image as a $0 "Other" cost so nothing is lost; tap it to type the amount.
-                    es.addExpense(id, Expense(category = info?.category ?: "Other", amountCents = 0,
-                        note = (info?.note?.ifBlank { null } ?: "Receipt") + " (check amount)", receipt = path))
+                    // Keep the image as a $0 cost so nothing is lost; tap it to type the amount.
                     unread++
+                    Expense(category = info?.category ?: "Other", amountCents = 0,
+                        note = (info?.note?.ifBlank { null } ?: "Receipt") + " (check amount)", receipt = path)
                 }
+                es.addExpense(id, x)
+                withContext(Dispatchers.IO) { es.saveReceiptToPhone(ctx, id, x) }
             }
             onStatus(
                 buildString {

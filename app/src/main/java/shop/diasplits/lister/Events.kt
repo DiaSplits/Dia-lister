@@ -138,6 +138,15 @@ class EventStore private constructor(ctx: Context) {
         if (currentEventId() == id) prefs.edit().remove(CUR).remove(CUR_DAY).apply()
     }
 
+    /** Saves a receipt image to the phone's Pictures/DiaLister Receipts/<event> folder, named by date, type and amount. */
+    fun saveReceiptToPhone(ctx: Context, eventId: String, x: Expense) {
+        val path = x.receipt ?: return
+        val ev = event(eventId)?.name ?: "Receipts"
+        val folder = "Pictures/DiaLister Receipts/" + ev.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().ifBlank { "Receipts" }.take(50)
+        val name = "${dayKey(x.date)} ${x.category.replace("/", "-")} ${m(x.amountCents)}".replace(Regex("[^A-Za-z0-9 ._-]"), "") + ".jpg"
+        Images.saveToGallery(ctx, path, folder, name)
+    }
+
     @Synchronized fun addExpense(eventId: String, x: Expense) {
         val e = event(eventId) ?: return
         upsertEvent(e.copy(expenses = (e.expenses.filter { it.id != x.id } + x).sortedBy { it.date }))
