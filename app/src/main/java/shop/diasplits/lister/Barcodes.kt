@@ -49,18 +49,28 @@ object Barcodes {
         c.drawText(price, W - pad, pad + 36f, pricePaint)
         val priceW = pricePaint.measureText(price) + if (price.isNotEmpty()) 12f else 0f
 
-        // Title, up to 2 lines
+        // Full item name: shrink the text and use up to 3 lines so it fits; only cut the end off if it still doesn't.
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK; textSize = 22f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = Color.BLACK; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val titleW = (W - 2 * pad - priceW).toInt().coerceAtLeast(120)
-        val shown = item.tagName.ifBlank { item.title.ifBlank { "Item" } }
-        val layout = StaticLayout.Builder.obtain(shown, 0, shown.length, tp, titleW)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setMaxLines(2)
-            .setEllipsize(TextUtils.TruncateAt.END)
-            .build()
-        c.save(); c.translate(pad, pad); layout.draw(c); c.restore()
+        val shown = item.title.ifBlank { item.tagName.ifBlank { "Item" } }
+        val maxH = 64f // space above the barcode
+        var layout: StaticLayout? = null
+        var size = 22f
+        while (size >= 14f) {
+            tp.textSize = size
+            val l = StaticLayout.Builder.obtain(shown, 0, shown.length, tp, titleW).setIncludePad(false).build()
+            if (l.height <= maxH) { layout = l; break }
+            size -= 1f
+        }
+        if (layout == null) {
+            tp.textSize = 14f
+            val lines = (maxH / (tp.fontSpacing)).toInt().coerceAtLeast(1)
+            layout = StaticLayout.Builder.obtain(shown, 0, shown.length, tp, titleW)
+                .setIncludePad(false).setMaxLines(lines).setEllipsize(TextUtils.TruncateAt.END).build()
+        }
+        c.save(); c.translate(pad, pad - 2f); layout!!.draw(c); c.restore()
 
         // Barcode
         val code = code(item)
