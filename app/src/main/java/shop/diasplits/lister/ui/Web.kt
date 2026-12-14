@@ -285,7 +285,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                 }
             }
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 factory = { c ->
                     WebView(c).apply {
                         settings.javaScriptEnabled = true
