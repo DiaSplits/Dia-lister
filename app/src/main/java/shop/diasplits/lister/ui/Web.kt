@@ -37,6 +37,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +93,17 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     var progress by remember { mutableStateOf("Waiting for the form to load…") }
     var captured by remember { mutableStateOf<String?>(null) }
     var fileCb by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var linkDialog by remember { mutableStateOf(false) }
+    var linkError by remember { mutableStateOf<String?>(null) }
+
+    /** Opens a login (magic) link inside this browser so the sign-in lands in the app. */
+    fun openLoginLink(raw: String): Boolean {
+        val m = Regex("""https?://\S+""").find(raw.trim()) ?: return false
+        val link = m.value.trimEnd('.', ',', ')', '>', '"', '\'')
+        webView?.loadUrl(link) ?: return false
+        linkError = null
+        return true
+    }
 
     val fillJs = remember {
         if (screen.mode == WebMode.POST && item != null && p != null) Marketplaces.fillScript(p, item) else null
@@ -157,7 +170,27 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             when (screen.mode) {
-                WebMode.LOGIN -> Banner("Log in the way you normally do. Once you can see your account, tap Done — the app stays signed in from then on.")
+                WebMode.LOGIN -> Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(
+                            "Log in the way you normally do. Once you can see your account, tap Done — the app stays signed in from then on.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            "Sent a login link by email? Don't tap it. Press and hold it, choose Copy link, then come back here and tap Paste login link.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+                                if (!openLoginLink(clip)) linkDialog = true
+                            }) { Text("Paste login link") }
+                            linkError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                }
                 WebMode.POST -> Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(progress, style = MaterialTheme.typography.bodySmall)
@@ -229,6 +262,11 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                 val uri = request?.url ?: return false
                                 if (uri.scheme == "http" || uri.scheme == "https") return false
+                                if (uri.scheme == "intent") {
+                                    val fallback = Regex("""S\.browser_fallback_url=([^;]+)""").find(uri.toString())?.groupValues?.get(1)
+                                    if (fallback != null) { view?.loadUrl(Uri.decode(fallback)); return true }
+                                }
+                                if (screen.mode == WebMode.LOGIN) return true // stay in the app while logging in
                                 try { c.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
                                 return true
                             }
@@ -240,6 +278,26 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
             )
         }
     }
+    if (linkDialog) PasteLinkDialog(onDismiss = { linkDialog = false }) { openLoginLink(it) }
+}
+
+@Composable
+private fun PasteLinkDialog(onDismiss: () -> Unit, onOpen: (String) -> Boolean) {
+    var text by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Paste your login link") },
+        text = {
+            Column {
+                Text("Press and hold the link in the email, choose Copy link, then paste it here.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(value = text, onValueChange = { text = it; bad = false }, label = { Text("Login link") })
+                if (bad) Text("That doesn't look like a link.", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (onOpen(text)) onDismiss() else bad = true }) { Text("Open") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
