@@ -29,6 +29,8 @@ object K {
     const val STRIPE_SEEN = "stripe_seen_payments"
     const val STRIPE_LAST_CHECK = "stripe_last_check"
     const val MANUAL_PENDING = "manual_pending_sales"
+    const val READER = "terminal_reader"
+    const val SALES_TAX = "sales_tax_percent"
     fun default(p: Platform) = "default_${p.name}"
     fun connected(p: Platform) = "connected_${p.name}"
     const val DEFAULT_MODEL = "gemini-2.5-flash"

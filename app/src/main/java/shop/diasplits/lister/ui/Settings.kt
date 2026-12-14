@@ -67,6 +67,8 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
     var stripeKey by remember { mutableStateOf(store.str(K.STRIPE_KEY)) }
     var stripeMsg by remember { mutableStateOf<String?>(null) }
     var stripeBusy by remember { mutableStateOf(false) }
+    var reader by remember { mutableStateOf(store.str(K.READER)) }
+    var salesTax by remember { mutableStateOf(store.str(K.SALES_TAX)) }
     var ebayId by remember { mutableStateOf(store.str(K.EBAY_ID)) }
     var ebaySecret by remember { mutableStateOf(store.str(K.EBAY_SECRET)) }
     var insights by remember { mutableStateOf(store.bool(K.EBAY_INSIGHTS, false)) }
@@ -86,6 +88,8 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
         store.setStr(K.WIX_KEY, wixKey.trim())
         store.setStr(K.WIX_SITE, wixSite.trim())
         store.setStr(K.STRIPE_KEY, stripeKey.trim())
+        store.setStr(K.READER, reader.trim())
+        store.setStr(K.SALES_TAX, salesTax.trim())
         store.setStr(K.EBAY_ID, ebayId.trim())
         store.setStr(K.EBAY_SECRET, ebaySecret.trim())
         store.setBool(K.EBAY_INSIGHTS, insights)
@@ -182,6 +186,34 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                 enabled = !stripeBusy,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Check my last in-person sale") }
+
+            Section("Market checkout (card reader)")
+            Text(
+                "Tap the cart on the home screen to scan items and charge them on your card reader. Stock updates everywhere when it's paid.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(reader, { reader = it }, label = { Text("Reader serial number or name") },
+                placeholder = { Text("e.g. WSC513142080908 or Main Reader") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(salesTax, { v -> salesTax = v.filter { it.isDigit() || it == '.' } },
+                label = { Text("Sales tax % added at checkout (0 for none)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedButton(
+                onClick = {
+                    saveAll()
+                    stripeBusy = true
+                    scope.launch {
+                        stripeMsg = withContext(Dispatchers.IO) {
+                            try {
+                                val all = shop.diasplits.lister.StripeTerminal.readers(store)
+                                if (all.isEmpty()) "No readers found in your Stripe account."
+                                else "Readers: " + all.joinToString("; ") { "${it.label.ifBlank { "(no name)" }} · ${it.serial} · ${if (it.online) "online" else "offline"}" } +
+                                    "\nUsing: " + shop.diasplits.lister.StripeTerminal.findReader(store).label
+                            } catch (e: Exception) { "Couldn't reach your readers: ${e.message}" }
+                        }
+                        stripeBusy = false
+                    }
+                },
+                enabled = !stripeBusy, modifier = Modifier.fillMaxWidth(),
+            ) { Text("Test reader connection") }
 
             Section("Barcode labels")
             Text(

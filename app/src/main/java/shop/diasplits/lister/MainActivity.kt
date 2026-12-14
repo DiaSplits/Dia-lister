@@ -31,6 +31,7 @@ enum class WebMode { LOGIN, POST, VIEW }
 sealed interface Screen {
     data object Inventory : Screen
     data object Settings : Screen
+    data object Checkout : Screen
     data class Edit(val itemId: String?) : Screen
     data class Web(val mode: WebMode, val platform: Platform?, val url: String, val itemId: String? = null) : Screen
 }
@@ -99,7 +100,9 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
             onNew = { push(Screen.Edit(null)) },
             onOpen = { push(Screen.Edit(it)) },
             onSettings = { push(Screen.Settings) },
+            onCheckout = { push(Screen.Checkout) },
         )
+        Screen.Checkout -> shop.diasplits.lister.ui.CheckoutScreen(store = store, onBack = { pop() })
         Screen.Settings -> SettingsScreen(
             store = store,
             onBack = { pop() },

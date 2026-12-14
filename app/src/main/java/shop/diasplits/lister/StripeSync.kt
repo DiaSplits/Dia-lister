@@ -16,7 +16,7 @@ object StripeSync {
 
     fun configured(s: Store) = s.str(K.STRIPE_KEY).isNotBlank()
 
-    private fun call(s: Store, method: String, path: String, form: Map<String, String> = emptyMap(), query: Map<String, String> = emptyMap()): JSONObject {
+    internal fun call(s: Store, method: String, path: String, form: Map<String, String> = emptyMap(), query: Map<String, String> = emptyMap()): JSONObject {
         val url = (BASE + path).toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
         val rb = Request.Builder().url(url).header("Authorization", "Bearer ${s.str(K.STRIPE_KEY).trim()}")
         if (method == "POST") {
@@ -150,6 +150,7 @@ object StripeSync {
             val types = pi.optJSONArray("payment_method_types")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
             if (types.none { it.endsWith("_present") }) continue // online payments (like your website) are handled elsewhere
             val meta = pi.optJSONObject("metadata")
+            if (meta?.optString("source") == "dialister") continue // checkout in DiaLister already updated stock
             val metaText = meta?.let { m -> m.keys().asSequence().joinToString(" ") { k -> "$k: ${m.optString(k)}" } } ?: ""
             val text = listOf(pi.optString("description"), metaText, pi.optString("statement_descriptor")).joinToString(" | ")
             val lines = mutableListOf<Pair<String, Int>>()

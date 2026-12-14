@@ -82,7 +82,7 @@ import shop.diasplits.lister.SyncEngine
 import java.io.File
 
 @Composable
-fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit) {
+fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit, onCheckout: () -> Unit = {}) {
     val allItems by store.items.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -168,7 +168,7 @@ fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, o
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    RoundButton(Icons.Filled.ShoppingCart, "Market mode: scan a barcode") { scan() }
+                    RoundButton(Icons.Filled.ShoppingCart, "Market checkout") { onCheckout() }
                     Spacer(Modifier.width(10.dp))
                     RoundButton(Icons.Filled.Refresh, "Check for sales now") { refresh() }
                     Spacer(Modifier.width(10.dp))
