@@ -39,7 +39,28 @@ object Gemini {
             .header("x-goog-api-key", key)
             .post(body.toString().toRequestBody(Http.JSON))
             .build()
-        val (code, text) = Http.call(req)
+        var attempt = 0
+        var code: Int
+        var text: String
+        while (true) {
+            val r = Http.call(req)
+            code = r.first; text = r.second
+            if (code != 429 || attempt >= 2) break
+            // Too many requests: wait as long as Gemini asks (up to 40 s), then try again.
+            val wait = Regex("""retry in ([0-9.]+)s""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: Regex(""""retryDelay"\s*:\s*"([0-9.]+)s"""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: 15.0
+            if (wait > 40) break
+            Thread.sleep(((wait + 1) * 1000).toLong())
+            attempt++
+        }
+        if (code == 429) {
+            throw ApiException(
+                "Gemini's usage limit was reached (error 429). Wait a minute and try again. " +
+                    "If it keeps happening, you've used today's free allowance: it resets at midnight Pacific time, " +
+                    "or you can turn on billing for your key in Google AI Studio for much higher limits.",
+            )
+        }
         if (code !in 200..299) throw ApiException("Gemini error $code: ${text.take(300)}")
         val o = JSONObject(text)
         val cand = o.optJSONArray("candidates")?.optJSONObject(0)
@@ -49,6 +70,32 @@ object Gemini {
         val sb = StringBuilder()
         for (i in 0 until ps.length()) sb.append(ps.getJSONObject(i).optString("text"))
         return sb.toString()
+    }
+
+    /** Short price-tag names for many items in one request (keeps under Gemini's per-minute limit). Blocking. */
+    fun shortNames(store: Store, items: List<Item>): Map<String, String> {
+        if (items.isEmpty()) return emptyMap()
+        val list = JSONArray()
+        items.forEach { list.put(JSONObject().put("id", it.id).put("title", it.title).put("description", it.description.take(300))) }
+        val prompt = """
+            For each anime/idol merchandise item below, write a very short name for a price tag.
+            Rules for each name: at most 26 characters. Lead with the character's name (short form fans use, e.g. "Miku", "Gojo", "Nezuko").
+            Then add the most useful identifier: product line, version or type (e.g. "Luminasta 16th", "Pop Up Parade", "Acrylic Stand", "Nendoroid").
+            Separate parts with " · ". No price, no shop name, no quotes, no emoji.
+            Reply with JSON only: {"names": [{"id": "...", "name": "..."}]}
+
+            Items:
+            $list
+        """.trimIndent()
+        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true)
+        val arr = JSONObject(extractJson(raw)).optJSONArray("names") ?: return emptyMap()
+        val out = mutableMapOf<String, String>()
+        for (k in 0 until arr.length()) {
+            val o = arr.optJSONObject(k) ?: continue
+            val n = o.optString("name").trim().trim('"').take(32)
+            if (n.isNotBlank()) out[o.optString("id")] = n
+        }
+        return out
     }
 
     /** A short price-tag name, focused on the character. Blocking. */
