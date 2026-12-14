@@ -552,6 +552,10 @@ fun EditScreen(
                         modifier = Modifier.weight(1f),
                     ) { Text("Both") }
                 }
+                OutlinedButton(
+                    onClick = { save(); printLabels(shop.diasplits.lister.Barcodes.Kind.MINI) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Mini tag for keychains (40 × 30 mm, QR + price)") }
                 Text("Code: ${shop.diasplits.lister.Barcodes.code(item)}", style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(40.dp))

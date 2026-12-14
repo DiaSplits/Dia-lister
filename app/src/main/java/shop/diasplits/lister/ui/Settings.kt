@@ -192,6 +192,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                 shop.diasplits.lister.Barcodes.Kind.BOTH to "Print price tags + barcodes for everything in stock",
                 shop.diasplits.lister.Barcodes.Kind.PRICE to "Print price tags only",
                 shop.diasplits.lister.Barcodes.Kind.BARCODE to "Print barcodes only",
+                shop.diasplits.lister.Barcodes.Kind.MINI to "Print mini tags (keychains, 40 × 30 mm)",
             ).forEach { (kind, label) ->
                 OutlinedButton(
                     onClick = {
