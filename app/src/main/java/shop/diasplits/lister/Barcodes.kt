@@ -157,6 +157,52 @@ object Barcodes {
         }
     }
 
+    /**
+     * A mini tag for small items like keychains: QR code + price + short name on one 40 × 30 mm label.
+     * Market mode scans the QR code the same as a barcode.
+     */
+    fun miniTag(ctx: Context, item: Item): Bitmap {
+        val w = 320; val h = 240
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(Color.WHITE)
+        val bold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+
+        // QR code on the left
+        val qr = 150
+        val m = MultiFormatWriter().encode(code(item), BarcodeFormat.QR_CODE, qr, qr, mapOf(EncodeHintType.MARGIN to 0))
+        val ink = Paint().apply { color = Color.BLACK }
+        val qx = 12f; val qy = 14f
+        for (y in 0 until m.height) for (x in 0 until m.width) if (m.get(x, y)) c.drawRect(qx + x, qy + y, qx + x + 1, qy + y + 1, ink)
+
+        // Code under the QR
+        val cp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 17f; typeface = Typeface.MONOSPACE; textAlign = Paint.Align.CENTER }
+        c.drawText(code(item), qx + qr / 2f, qy + qr + 22f, cp)
+
+        // Price on the right, as big as fits
+        val right = qx + qr + 10f
+        val areaW = w - right - 10f
+        val price = item.price.takeIf { it.isNotBlank() }?.let { "$" + it.removeSuffix(".00") } ?: ""
+        val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; typeface = bold; textAlign = Paint.Align.CENTER }
+        val r = android.graphics.Rect()
+        var size = 90f
+        while (size > 24f) { pp.textSize = size; pp.getTextBounds(price, 0, price.length, r); if (r.width() <= areaW && r.height() <= 80) break; size -= 3f }
+        pp.getTextBounds(price, 0, price.length, r)
+        c.drawText(price, right + areaW / 2f, 24f + (80 - r.height()) / 2f - r.top, pp)
+
+        // Short name, up to 4 lines under the price
+        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 17f; typeface = bold }
+        val name = item.tagName.ifBlank { item.title.ifBlank { "Item" } }
+        val layout = StaticLayout.Builder.obtain(name, 0, name.length, tp, areaW.toInt())
+            .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false)
+            .setMaxLines(4).setEllipsize(TextUtils.TruncateAt.END).build()
+        c.save(); c.translate(right, 120f); layout.draw(c); c.restore()
+
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 3f }
+        c.drawRoundRect(3f, 3f, w - 3f, h - 3f, 14f, 14f, border)
+        return bmp
+    }
+
     enum class Kind { BARCODE, PRICE, BOTH, MINI }
 
     /** Saves labels as images and opens the share sheet. Pick Print Master (the Phomemo app) to print. */
