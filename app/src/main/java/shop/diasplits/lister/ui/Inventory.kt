@@ -267,7 +267,10 @@ fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, o
                     Button(enabled = !marketBusy, onClick = {
                         marketBusy = true
                         scope.launch {
-                            val r = try { SyncEngine.markSold(ctx, id, null, "") } catch (e: Exception) { "Couldn't update: ${e.message}" }
+                            val r = try {
+                                SyncEngine.notePendingInPerson(store, id)
+                                SyncEngine.markSold(ctx, id, null, "")
+                            } catch (e: Exception) { "Couldn't update: ${e.message}" }
                             marketMsg = "✓ Sold 1. " + r.substringAfter(" — ", r)
                             marketBusy = false
                         }

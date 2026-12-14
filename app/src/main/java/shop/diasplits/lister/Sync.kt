@@ -70,7 +70,29 @@ object SyncEngine {
     /** Checks every platform for sales, then delists sold items everywhere else. */
     suspend fun run(ctx: Context): String = mutex.withLock { runInner(ctx) }
 
-    private class SaleEvent(val itemId: String, val platform: Platform, val units: Int)
+    private class SaleEvent(val itemId: String, val platform: Platform?, val units: Int)
+
+    /** Remembers a sale you marked by scanning, so the matching POS payment isn't counted again. */
+    fun notePendingInPerson(store: Store, itemId: String) {
+        val o = runCatching { org.json.JSONObject(store.str(K.MANUAL_PENDING)) }.getOrDefault(org.json.JSONObject())
+        val a = o.optJSONArray(itemId) ?: org.json.JSONArray()
+        a.put(System.currentTimeMillis())
+        o.put(itemId, a)
+        store.setStr(K.MANUAL_PENDING, o.toString())
+    }
+
+    /** True (and uses it up) if a scanner sale for this item from the last 12 hours is waiting to be matched. */
+    private fun consumePending(store: Store, itemId: String): Boolean {
+        val o = runCatching { org.json.JSONObject(store.str(K.MANUAL_PENDING)) }.getOrDefault(org.json.JSONObject())
+        val a = o.optJSONArray(itemId) ?: return false
+        val cutoff = System.currentTimeMillis() - 12L * 3600_000
+        val keep = (0 until a.length()).map { a.getLong(it) }.filter { it > cutoff }.toMutableList()
+        val hit = keep.isNotEmpty()
+        if (hit) keep.removeAt(0)
+        if (keep.isEmpty()) o.remove(itemId) else o.put(itemId, org.json.JSONArray(keep))
+        store.setStr(K.MANUAL_PENDING, o.toString())
+        return hit
+    }
 
     private suspend fun runInner(ctx: Context): String {
         val store = Store.get(ctx)
@@ -111,6 +133,32 @@ object SyncEngine {
                 val r = try { Marketplaces.checkSold(p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }
                 if (r == SoldCheck.UNKNOWN) unknown++
                 if (r == SoldCheck.SOLD) events += SaleEvent(item.id, p, 1)
+            }
+        }
+
+        // 3. In-person sales rung up in your Stripe POS app.
+        if (StripeSync.configured(store)) {
+            try {
+                val since = store.long(K.STRIPE_LAST_CHECK, now / 1000 - 24L * 3600) - 3600
+                val payments = withContext(Dispatchers.IO) { StripeSync.inPersonPayments(store, since) }
+                val seen = store.str(K.STRIPE_SEEN).split(",").filter { it.isNotBlank() }.toMutableList()
+                var unmatched = 0
+                for (p in payments.reversed()) {
+                    if (p.id in seen) continue
+                    seen += p.id
+                    val hits = StripeSync.match(store, store.items.value, p)
+                    if (hits.isEmpty()) { unmatched++; continue }
+                    for ((itemId, units) in hits) {
+                        var left = units
+                        while (left > 0 && consumePending(store, itemId)) left-- // already marked with the scanner
+                        if (left > 0) events += SaleEvent(itemId, null, left)
+                    }
+                }
+                store.setStr(K.STRIPE_SEEN, seen.takeLast(300).joinToString(","))
+                store.setLong(K.STRIPE_LAST_CHECK, now / 1000)
+                if (unmatched > 0) log += "$unmatched in-person payment(s) didn't say which item was sold"
+            } catch (e: Exception) {
+                log += "Stripe check failed: ${e.message}"
             }
         }
 

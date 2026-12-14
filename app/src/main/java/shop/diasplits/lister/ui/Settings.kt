@@ -168,6 +168,20 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Copy my Wix shop to Stripe") }
             stripeMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            OutlinedButton(
+                onClick = {
+                    saveAll()
+                    stripeBusy = true
+                    scope.launch {
+                        stripeMsg = withContext(Dispatchers.IO) {
+                            try { shop.diasplits.lister.StripeSync.describeLatest(store) } catch (e: Exception) { "Couldn't check: ${e.message}" }
+                        }
+                        stripeBusy = false
+                    }
+                },
+                enabled = !stripeBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Check my last in-person sale") }
 
             Section("Barcode labels")
             Text(

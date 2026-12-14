@@ -132,4 +132,79 @@ object StripeSync {
         val id = (if (wixId.isNotBlank()) stripeIdFor(s, "wix:$wixId") else null) ?: stripeIdFor(s, "item:${item.id}") ?: return
         call(s, "POST", "/products/$id", mapOf("active" to "false"))
     }
+
+    /** One in-person card payment, with whatever it tells us about what was sold. */
+    data class Payment(val id: String, val text: String, val lines: List<Pair<String, Int>>, val amount: Long)
+
+    /** In-person (card-present) payments since the given time, newest first. Needs PaymentIntents: Read. */
+    fun inPersonPayments(s: Store, sinceSec: Long, limit: Int = 50): List<Payment> {
+        val r = call(
+            s, "GET", "/payment_intents",
+            query = mapOf("limit" to "$limit", "created[gte]" to "$sinceSec"),
+        )
+        val out = mutableListOf<Payment>()
+        val data = r.optJSONArray("data") ?: return out
+        for (i in 0 until data.length()) {
+            val pi = data.getJSONObject(i)
+            if (pi.optString("status") != "succeeded") continue
+            val types = pi.optJSONArray("payment_method_types")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+            if (types.none { it.endsWith("_present") }) continue // online payments (like your website) are handled elsewhere
+            val meta = pi.optJSONObject("metadata")
+            val metaText = meta?.let { m -> m.keys().asSequence().joinToString(" ") { k -> "$k: ${m.optString(k)}" } } ?: ""
+            val text = listOf(pi.optString("description"), metaText, pi.optString("statement_descriptor")).joinToString(" | ")
+            val lines = mutableListOf<Pair<String, Int>>()
+            val inv = pi.optString("invoice").takeIf { it.startsWith("in_") }
+            if (inv != null) runCatching {
+                val l = call(s, "GET", "/invoices/$inv/lines", query = mapOf("limit" to "100"))
+                val arr = l.optJSONArray("data")
+                if (arr != null) for (j in 0 until arr.length()) {
+                    val line = arr.getJSONObject(j)
+                    val prod = line.optJSONObject("price")?.optString("product")
+                        ?: line.optJSONObject("pricing")?.optJSONObject("price_details")?.optString("product") ?: ""
+                    if (prod.isNotBlank()) lines += prod to line.optInt("quantity", 1).coerceAtLeast(1)
+                }
+            }
+            out += Payment(pi.getString("id"), text, lines, pi.optLong("amount"))
+        }
+        return out
+    }
+
+    /** Works out which app items a payment was for. Returns item ID to units. */
+    fun match(s: Store, items: List<Item>, p: Payment): Map<String, Int> {
+        val reverse = mutableMapOf<String, String>() // stripe product -> key
+        val m = map(s)
+        m.keys().forEach { k -> reverse[m.optString(k)] = k }
+        fun itemForKey(key: String): Item? = when {
+            key.startsWith("wix:") -> items.firstOrNull { it.listing(Platform.WIX).listingId == key.removePrefix("wix:") }
+            key.startsWith("item:") -> items.firstOrNull { it.id == key.removePrefix("item:") }
+            else -> null
+        }
+        val found = mutableMapOf<String, Int>()
+        // 1. Invoice line items (exact).
+        for ((prod, qty) in p.lines) reverse[prod]?.let(::itemForKey)?.let { found[it.id] = (found[it.id] ?: 0) + qty }
+        if (found.isNotEmpty()) return found
+        // 2. Stripe product IDs written in the description or metadata.
+        Regex("prod_[A-Za-z0-9]+").findAll(p.text).forEach { mr ->
+            reverse[mr.value]?.let(::itemForKey)?.let { found[it.id] = (found[it.id] ?: 0) + 1 }
+        }
+        if (found.isNotEmpty()) return found
+        // 3. Barcode or item name written in the description.
+        val t = p.text.lowercase()
+        items.filter { !it.sold }.forEach { item ->
+            val name = item.title.trim().lowercase()
+            if (Barcodes.code(item).lowercase() in t || (name.length >= 6 && name in t)) found[item.id] = 1
+        }
+        return found
+    }
+
+    /** Raw view of the newest in-person payment, to see what the POS app records. */
+    fun describeLatest(s: Store): String {
+        val p = inPersonPayments(s, System.currentTimeMillis() / 1000 - 30L * 24 * 3600, 10).firstOrNull()
+            ?: return "No in-person card payments in the last 30 days. (Check the key has PaymentIntents: Read.)"
+        return buildString {
+            append("Latest in-person payment: $${"%.2f".format(p.amount / 100.0)}\n")
+            append("Details: ${p.text.ifBlank { "(none)" }}\n")
+            append("Items listed: ${if (p.lines.isEmpty()) "(none)" else p.lines.joinToString { "${it.first} ×${it.second}" }}")
+        }
+    }
 }
