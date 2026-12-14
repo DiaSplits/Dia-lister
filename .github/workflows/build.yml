@@ -19,6 +19,11 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Get Nunito font
+        run: |
+          curl -fsSL --create-dirs -o app/src/main/res/font/nunito.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/nunito/Nunito%5Bwght%5D.ttf"
+
       - name: Build
         run: gradle assembleRelease --no-daemon --stacktrace
 

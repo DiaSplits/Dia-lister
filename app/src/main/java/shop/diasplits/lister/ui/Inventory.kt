@@ -1,6 +1,15 @@
 package shop.diasplits.lister.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import shop.diasplits.lister.R
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -63,7 +72,6 @@ import shop.diasplits.lister.Store
 import shop.diasplits.lister.SyncEngine
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit) {
     val allItems by store.items.collectAsState()
@@ -73,96 +81,194 @@ fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, o
     var filter by remember { mutableIntStateOf(0) }
     var lastMsg by remember { mutableStateOf(store.str(K.LAST_SYNC_MSG)) }
 
+    val live = allItems.count { !it.sold }
+    val soldUnits = allItems.sumOf { it.soldCount }
+    val needsAction = allItems.count { i -> i.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR } }
+
+    fun refresh() {
+        if (syncing) return
+        syncing = true
+        scope.launch {
+            lastMsg = try { SyncEngine.run(ctx) } catch (e: Exception) { "Check failed: ${e.message}" }
+            syncing = false
+        }
+    }
+
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("DiaLister") },
-                actions = {
-                    IconButton(onClick = {
-                        if (!syncing) {
-                            syncing = true
-                            scope.launch {
-                                lastMsg = try { SyncEngine.run(ctx) } catch (e: Exception) { "Check failed: ${e.message}" }
-                                syncing = false
-                            }
-                        }
-                    }) { Icon(Icons.Filled.Refresh, contentDescription = "Check for sales now") }
-                    IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
-                },
-            )
-        },
+        containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onNew,
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 text = { Text("New listing") },
             )
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (lastMsg.isNotBlank()) {
-                Text(
-                    lastMsg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        val shown = allItems.filter { item ->
+            when (filter) {
+                0 -> !item.sold
+                1 -> item.sold
+                2 -> item.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR }
+                else -> true
             }
-            val needsAction = allItems.count { i -> i.platforms.values.any { it.state == ListingState.NEEDS_DELIST } }
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf("Active", "Sold", "Needs action ($needsAction)", "All").forEachIndexed { i, l ->
-                    FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text(l) })
+        }
+        LazyColumn(
+            modifier = Modifier.padding(pad).fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Header: logo, greeting, round buttons
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_fg),
+                        contentDescription = "DiaSplits",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(52.dp).clip(CircleShape).background(Color.White),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Hi, Dia", style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            "Your DiaSplits shop",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    RoundButton(Icons.Filled.Refresh, "Check for sales now") { refresh() }
+                    Spacer(Modifier.width(10.dp))
+                    RoundButton(Icons.Filled.Settings, "Settings", onSettings)
                 }
             }
-            val shown = allItems.filter { item ->
-                when (filter) {
-                    0 -> !item.sold
-                    1 -> item.sold
-                    2 -> item.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR }
-                    else -> true
+
+            // Big pink summary card
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text("Live right now", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                        Text("$live", style = MaterialTheme.typography.displayMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            MiniStat("Sold", "$soldUnits", Modifier.weight(1f))
+                            MiniStat("Needs action", "$needsAction", Modifier.weight(1f))
+                        }
+                        if (syncing) {
+                            LinearProgressIndicator(
+                                Modifier.fillMaxWidth().padding(top = 12.dp).clip(CircleShape),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = Color.White.copy(alpha = 0.5f),
+                            )
+                        } else if (lastMsg.isNotBlank()) {
+                            Text(
+                                lastMsg,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                    }
                 }
             }
+
+            // Section title + filter pills
+            item {
+                Text("Your listings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
+            }
+            item {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("Active", "Sold", "Needs action ($needsAction)", "All").forEachIndexed { i, l ->
+                        Pill(l, filter == i) { filter = i }
+                    }
+                }
+            }
+
             if (shown.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                item {
                     Text(
-                        if (allItems.isEmpty()) "No listings yet.\nTap New listing to snap or pick a photo." else "Nothing here.",
+                        if (allItems.isEmpty()) "No listings yet. Tap New listing to snap or pick a photo." else "Nothing here yet.",
+                        style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
                     )
                 }
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 100.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(shown, key = { it.id }) { item -> ItemCard(item) { onOpen(item.id) } }
-                }
+                items(shown, key = { it.id }) { item -> ItemCard(item) { onOpen(item.id) } }
             }
         }
+    }
+}
+
+@Composable
+private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.size(48.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label) }
+    }
+}
+
+@Composable
+private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(color = Color.White.copy(alpha = 0.55f), shape = RoundedCornerShape(18.dp), modifier = modifier) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            Text(value, style = MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
+@Composable
+fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) c.primary else Color.Transparent,
+        contentColor = if (selected) c.onPrimary else c.primary,
+        border = BorderStroke(1.5.dp, c.primary),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp))
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ItemCard(item: Item, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+        elevation = CardDefaults.cardElevation(0.dp),
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val photo = item.photos.firstOrNull()
             if (photo != null) {
                 AsyncImage(
                     model = File(photo),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)),
+                    modifier = Modifier.size(76.dp).clip(RoundedCornerShape(18.dp)),
                 )
             } else {
                 Box(
-                    Modifier.size(72.dp).clip(RoundedCornerShape(8.dp))
+                    Modifier.size(76.dp).clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 )
             }
@@ -207,8 +313,9 @@ fun StatusPill(p: Platform, l: PlatformListing) {
     }
     Text(
         "${p.short}: ${l.state.label}",
-        fontSize = 11.sp,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
         color = fg,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 8.dp, vertical = 2.dp),
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 10.dp, vertical = 3.dp),
     )
 }
