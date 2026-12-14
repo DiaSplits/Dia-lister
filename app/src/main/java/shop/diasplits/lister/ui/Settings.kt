@@ -69,6 +69,13 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
     var stripeMsg by remember { mutableStateOf<String?>(null) }
     var stripeBusy by remember { mutableStateOf(false) }
     var updateMsg by remember { mutableStateOf<String?>(null) }
+    var dToken by remember { mutableStateOf(store.str(K.DISCORD_TOKEN)) }
+    var dGuild by remember { mutableStateOf(store.str(K.DISCORD_GUILD)) }
+    var dLive by remember { mutableStateOf(store.bool(K.DISCORD_LIVE, true)) }
+    var dOnline by remember { mutableStateOf(store.bool(K.DISCORD_ONLINE, true)) }
+    var dRecap by remember { mutableStateOf(store.bool(K.DISCORD_RECAP, true)) }
+    var dReport by remember { mutableStateOf(store.bool(K.DISCORD_REPORT, true)) }
+    var dMsg by remember { mutableStateOf<String?>(null) }
     var foundUpdate by remember { mutableStateOf<shop.diasplits.lister.Updater.Update?>(null) }
     var reader by remember { mutableStateOf(store.str(K.READER)) }
     var salesTax by remember { mutableStateOf(store.str(K.SALES_TAX)) }
@@ -96,6 +103,11 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
         store.setStr(K.WIX_KEY, wixKey.trim())
         store.setStr(K.WIX_SITE, wixSite.trim())
         store.setStr(K.STRIPE_KEY, stripeKey.trim())
+        if (dGuild.trim() != store.str(K.DISCORD_GUILD)) { store.setStr(K.DISCORD_GENERAL, ""); store.setStr(K.DISCORD_SHOWS_CAT, "") }
+        store.setStr(K.DISCORD_TOKEN, dToken.trim())
+        store.setStr(K.DISCORD_GUILD, dGuild.trim())
+        store.setBool(K.DISCORD_LIVE, dLive); store.setBool(K.DISCORD_ONLINE, dOnline)
+        store.setBool(K.DISCORD_RECAP, dRecap); store.setBool(K.DISCORD_REPORT, dReport)
         store.setStr(K.READER, reader.trim())
         store.setStr(K.SALES_TAX, salesTax.trim())
         store.setStr(K.EBAY_ID, ebayId.trim())
@@ -249,6 +261,36 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(label) }
             }
+
+            Section("Discord")
+            Text(
+                "Posts to your Discord server: a channel per show with live sales, daily recaps and a show report, " +
+                    "plus #dialister for online sales, alerts and packing lists.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Secret("Bot token", dToken) { dToken = it }
+            OutlinedTextField(dGuild, { v -> dGuild = v.filter { it.isDigit() } }, label = { Text("Server ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Toggle("Live sales and sold-out alerts in show channels", dLive) { dLive = it }
+            Toggle("Online sales and alerts in #dialister", dOnline) { dOnline = it }
+            Toggle("Daily recap after each show day", dRecap) { dRecap = it }
+            Toggle("Show report when a show ends", dReport) { dReport = it }
+            OutlinedButton(
+                onClick = {
+                    saveAll()
+                    dMsg = "Connecting…"
+                    scope.launch {
+                        dMsg = withContext(Dispatchers.IO) {
+                            try {
+                                val ch = shop.diasplits.lister.Discord.generalChannel(store)
+                                shop.diasplits.lister.Discord.post(store, ch, "👋 DiaLister is connected! Online sales and alerts will show up here.")
+                                "Connected ✓ Check #dialister in your server."
+                            } catch (e: Exception) { "Couldn't connect: ${e.message}" }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Connect & test") }
+            dMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
             Section("App updates")
             val ver = remember { shop.diasplits.lister.Updater.currentVersion(ctx) }

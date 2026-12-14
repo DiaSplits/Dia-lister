@@ -164,14 +164,14 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
         val sub = sold.sumOf { it.priceCents * it.qty }
         val t = (sub * taxPct / 100.0).roundToLong()
         // Save the sale under today's event for daily cash/card totals and reports.
-        es.addSale(
-            shop.diasplits.lister.SaleRecord(
-                eventId = if (es.pickedToday()) es.currentEventId() else null,
-                method = method, subtotalCents = sub, taxCents = t, totalCents = sub + t,
-                lines = sold.map { shop.diasplits.lister.SaleLine(it.itemId, it.name, it.qty, it.priceCents) },
-                paymentId = paymentId,
-            ),
+        val record = shop.diasplits.lister.SaleRecord(
+            eventId = if (es.pickedToday()) es.currentEventId() else null,
+            method = method, subtotalCents = sub, taxCents = t, totalCents = sub + t,
+            lines = sold.map { shop.diasplits.lister.SaleLine(it.itemId, it.name, it.qty, it.priceCents) },
+            paymentId = paymentId,
         )
+        es.addSale(record)
+        shop.diasplits.lister.DiscordFeed.sale(ctx, record)
         for (l in sold) {
             val id = l.itemId ?: continue
             runCatching { SyncEngine.markSold(ctx, id, null, "%.2f".format(l.priceCents / 100.0), l.qty) }

@@ -164,6 +164,9 @@ object SyncEngine {
 
         for (e in events) log += markSold(ctx, e.itemId, e.platform, "", e.units)
 
+        // Discord: recaps for finished days, reports for finished shows.
+        withContext(Dispatchers.IO) { runCatching { DiscordFeed.automatic(ctx) } }
+
         val units = events.sumOf { it.units }
         val summary = when {
             events.isEmpty() -> "No new sales"
@@ -220,6 +223,7 @@ object SyncEngine {
                 shopNote = if (ok) " Website stock set to $remaining." else " Couldn't update website stock."
             }
 
+            if (soldOn != null) DiscordFeed.onlineSale(ctx, item, soldOn, units)
             val title = "Sold $units $where: ${item.title.take(40)}"
             val text = buildString {
                 append("$remaining left, still listed everywhere else.")
@@ -273,6 +277,7 @@ object SyncEngine {
             if (isEmpty()) append("It wasn't listed anywhere else.")
         }
         Notifier.notify(ctx, id.hashCode(), title, text, manual.firstOrNull()?.second?.url, id)
+        DiscordFeed.soldOut(ctx, item, where, removed, manual.map { it.first })
         return "$title — $text"
     }
 }

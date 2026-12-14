@@ -93,6 +93,15 @@ fun EventsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 title = { Text("Shows & events") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") } },
                 actions = {
+                    if (shop.diasplits.lister.Discord.configured(shop.diasplits.lister.Store.get(ctx))) TextButton(onClick = {
+                        android.widget.Toast.makeText(ctx, "Posting packing list to #dialister…", android.widget.Toast.LENGTH_SHORT).show()
+                        Thread {
+                            val r = runCatching { shop.diasplits.lister.DiscordFeed.postPackingList(ctx) }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                android.widget.Toast.makeText(ctx, if (r.isSuccess) "Packing list posted ✓" else "Couldn't post: ${r.exceptionOrNull()?.message}", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }.start()
+                    }) { Text("Packing list") }
                     if (events.isNotEmpty()) IconButton(onClick = { es.export(ctx, events) }) { Icon(Icons.Filled.Share, "Export all") }
                 },
             )
@@ -160,6 +169,7 @@ fun EventsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
 fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val es = remember { EventStore.get(ctx) }
+    val scope = rememberCoroutineScope()
     val events by es.events.collectAsState()
     val allSales by es.sales.collectAsState()
     val e = events.firstOrNull { it.id == eventId }
@@ -168,6 +178,7 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
     var newExpense by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var scanMsg by remember { mutableStateOf<String?>(null) }
+    var discordMsg by remember { mutableStateOf<String?>(null) }
     val scanner = rememberReceiptScanner(store, { eventId }) { scanMsg = it }
 
     if (e == null) { onBack(); return }
@@ -221,6 +232,30 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+            // Discord
+            if (shop.diasplits.lister.Discord.configured(store) && sales.isNotEmpty()) item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        discordMsg = "Posting today's recap…"
+                        scope.launch {
+                            discordMsg = withContext(Dispatchers.IO) {
+                                runCatching { shop.diasplits.lister.DiscordFeed.postRecap(ctx, e, EventStore.dayKey(sales.first().time)); "Recap posted ✓" }
+                                    .getOrElse { "Couldn't post: ${it.message}" }
+                            }
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("Post recap") }
+                    OutlinedButton(onClick = {
+                        discordMsg = "Writing the show report…"
+                        scope.launch {
+                            discordMsg = withContext(Dispatchers.IO) {
+                                runCatching { shop.diasplits.lister.DiscordFeed.postReport(ctx, e); "Show report posted ✓" }
+                                    .getOrElse { "Couldn't post: ${it.message}" }
+                            }
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("Post show report") }
+                }
+                discordMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             }
             // By day
             if (days.isNotEmpty()) {

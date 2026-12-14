@@ -22,16 +22,20 @@ data class ShowEvent(
     val location: String,
     val createdAt: Long = System.currentTimeMillis(),
     val expenses: List<Expense> = emptyList(),
+    /** This show's Discord channel, once created. */
+    val discordChannelId: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("location", location).put("createdAt", createdAt)
         .put("expenses", JSONArray().apply { expenses.forEach { put(it.toJson()) } })
+        .put("discordChannelId", discordChannelId)
 
     companion object {
         fun fromJson(o: JSONObject) = ShowEvent(
             id = o.getString("id"), name = o.optString("name"), location = o.optString("location"),
             createdAt = o.optLong("createdAt"),
             expenses = o.optJSONArray("expenses")?.let { a -> (0 until a.length()).map { Expense.fromJson(a.getJSONObject(it)) } } ?: emptyList(),
+            discordChannelId = o.optString("discordChannelId"),
         )
     }
 }
