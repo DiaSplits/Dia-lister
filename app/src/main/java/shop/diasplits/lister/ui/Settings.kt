@@ -188,13 +188,20 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                 "Each item gets a barcode. Print labels, stick them on, then tap the cart button on the home screen at markets to scan and mark items sold everywhere.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            OutlinedButton(
-                onClick = {
-                    val inStock = store.items.value.filter { !it.sold }
-                    if (inStock.isEmpty()) msg = "No items in stock to label." else shop.diasplits.lister.Barcodes.share(ctx, inStock)
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Print labels for everything in stock") }
+            listOf(
+                shop.diasplits.lister.Barcodes.Kind.BOTH to "Print price tags + barcodes for everything in stock",
+                shop.diasplits.lister.Barcodes.Kind.PRICE to "Print price tags only",
+                shop.diasplits.lister.Barcodes.Kind.BARCODE to "Print barcodes only",
+            ).forEach { (kind, label) ->
+                OutlinedButton(
+                    onClick = {
+                        val inStock = store.items.value.filter { !it.sold }
+                        if (inStock.isEmpty()) msg = "No items in stock to label."
+                        else shop.diasplits.lister.Barcodes.share(ctx, inStock, kind)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(label) }
+            }
 
             Section("AI (Google Gemini)")
             Secret("Gemini API key", gemini) { gemini = it }

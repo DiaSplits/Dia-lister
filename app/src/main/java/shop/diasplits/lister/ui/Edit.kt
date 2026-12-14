@@ -506,10 +506,22 @@ fun EditScreen(
                 }
             }
             if (saved != null) {
-                OutlinedButton(
-                    onClick = { save(); store.get(itemId)?.let { shop.diasplits.lister.Barcodes.share(ctx, listOf(it)) } },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Print barcode label (${shop.diasplits.lister.Barcodes.code(item)})") }
+                Text("Labels (50 × 30 mm, print with Print Master)", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { save(); store.get(itemId)?.let { shop.diasplits.lister.Barcodes.share(ctx, listOf(it), shop.diasplits.lister.Barcodes.Kind.PRICE) } },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Price tag") }
+                    OutlinedButton(
+                        onClick = { save(); store.get(itemId)?.let { shop.diasplits.lister.Barcodes.share(ctx, listOf(it), shop.diasplits.lister.Barcodes.Kind.BARCODE) } },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Barcode") }
+                    Button(
+                        onClick = { save(); store.get(itemId)?.let { shop.diasplits.lister.Barcodes.share(ctx, listOf(it), shop.diasplits.lister.Barcodes.Kind.BOTH) } },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Both") }
+                }
+                Text("Code: ${shop.diasplits.lister.Barcodes.code(item)}", style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(40.dp))
         }
