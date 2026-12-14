@@ -77,6 +77,11 @@ data class Item(
     val tagName: String = "",
 ) {
     fun listing(p: Platform): PlatformListing = platforms[p] ?: PlatformListing()
+
+    /** Marketplaces where one sold but there's stock left, so it should be posted again. */
+    val needsRelist: List<Platform>
+        get() = if (sold || quantity <= 0) emptyList()
+        else Platform.values().filter { it.isMarketplace && listing(it).state == ListingState.SOLD }
     fun withListing(p: Platform, l: PlatformListing): Item = copy(platforms = platforms + (p to l))
 
     fun toJson(): JSONObject {

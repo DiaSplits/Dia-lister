@@ -37,6 +37,7 @@ object K {
     const val STRIPE_LAST_CHECK = "stripe_last_check"
     const val MANUAL_PENDING = "manual_pending_sales"
     const val READER = "terminal_reader"
+    const val RELIST_REMINDED = "relist_reminded"
     const val DISCORD_TOKEN = "discord_token"
     const val DISCORD_GUILD = "discord_guild"
     const val DISCORD_GENERAL = "discord_general_channel"

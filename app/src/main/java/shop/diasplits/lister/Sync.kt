@@ -164,6 +164,9 @@ object SyncEngine {
 
         for (e in events) log += markSold(ctx, e.itemId, e.platform, "", e.units)
 
+        // Remind once a day about anything that still needs relisting.
+        remindRelists(ctx)
+
         // Discord: recaps for finished days, reports for finished shows.
         withContext(Dispatchers.IO) { runCatching { DiscordFeed.automatic(ctx) } }
 
@@ -184,6 +187,31 @@ object SyncEngine {
      * If stock is left, everything else stays up and the website's stock count is updated.
      * If that was the last one, the item comes down everywhere else.
      */
+    private fun remindRelists(ctx: Context) {
+        val store = Store.get(ctx)
+        val waiting = store.items.value.filter { it.needsRelist.isNotEmpty() }
+        if (waiting.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val last = store.long(K.RELIST_REMINDED, 0L)
+        if (now - last < 20L * 3600_000) return
+        // Don't nag right after the sale alert itself.
+        store.setLong(K.RELIST_REMINDED, now)
+        if (last == 0L) return
+        val names = waiting.take(3).joinToString(", ") { it.tagName.ifBlank { it.title.take(25) } }
+        Notifier.notify(
+            ctx, "relist".hashCode(),
+            "${waiting.size} item${if (waiting.size == 1) "" else "s"} to relist",
+            "$names${if (waiting.size > 3) " and more" else ""}. Open DiaLister → Relist.",
+            null, waiting.singleOrNull()?.id,
+        )
+        val s = store
+        if (Discord.configured(s) && s.bool(K.DISCORD_ONLINE, true)) Discord.later(ctx, "relist reminder") { st ->
+            Discord.post(st, Discord.generalChannel(st), "🔁 **Still to relist:**\n" + waiting.take(20).joinToString("\n") { i ->
+                "• ${i.tagName.ifBlank { i.title.take(50) }} on ${i.needsRelist.joinToString { it.label }} (${i.quantity} left)"
+            })
+        }
+    }
+
     suspend fun markSold(ctx: Context, id: String, soldOn: Platform?, price: String, units: Int = 1): String {
         val store = Store.get(ctx)
         val before = store.get(id) ?: return ""
@@ -210,7 +238,7 @@ object SyncEngine {
                 if (soldOn != null && soldOn.isMarketplace) {
                     // Marketplace listings are single items: that one is finished, so it can be posted again.
                     next = next.withListing(
-                        soldOn, it.listing(soldOn).copy(state = ListingState.SOLD, message = "1 sold here — post again to sell another"),
+                        soldOn, it.listing(soldOn).copy(state = ListingState.SOLD, message = "Sold one — relist to sell another"),
                     )
                 }
                 next
@@ -224,11 +252,12 @@ object SyncEngine {
             }
 
             if (soldOn != null) DiscordFeed.onlineSale(ctx, item, soldOn, units)
-            val title = "Sold $units $where: ${item.title.take(40)}"
+            val title = if (soldOn != null && soldOn.isMarketplace) "Relist on ${soldOn.label}: ${item.title.take(40)}"
+                else "Sold $units $where: ${item.title.take(40)}"
             val text = buildString {
                 append("$remaining left, still listed everywhere else.")
                 append(shopNote)
-                if (soldOn != null && soldOn.isMarketplace) append(" Tap to post it on ${soldOn.label} again.")
+                if (soldOn != null && soldOn.isMarketplace) append(" Tap to relist it on ${soldOn.label}.")
             }
             Notifier.notify(ctx, (id + System.currentTimeMillis()).hashCode(), title, text, null, id)
             return "$title — $text"

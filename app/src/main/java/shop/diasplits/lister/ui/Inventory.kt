@@ -104,6 +104,7 @@ fun InventoryScreen(
     val live = allItems.count { !it.sold }
     val soldUnits = allItems.sumOf { it.soldCount }
     val needsAction = allItems.count { i -> i.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR } }
+    val toRelist = allItems.count { it.needsRelist.isNotEmpty() }
 
     fun refresh() {
         if (syncing) return
@@ -133,6 +134,7 @@ fun InventoryScreen(
                 0 -> !item.sold
                 1 -> item.sold
                 2 -> item.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR }
+                3 -> item.needsRelist.isNotEmpty()
                 else -> true
             }
         }
@@ -264,8 +266,8 @@ fun InventoryScreen(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf("Active", "Sold", "Needs action ($needsAction)", "All").forEachIndexed { i, l ->
-                        Pill(l, filter == i) { filter = i }
+                    listOf("Active", "Sold", "Needs action ($needsAction)", "Relist ($toRelist)", "All").forEachIndexed { i, l ->
+                        if (i != 3 || toRelist > 0 || filter == 3) Pill(l, filter == i) { filter = i }
                     }
                 }
             }
@@ -273,7 +275,7 @@ fun InventoryScreen(
             if (shown.isEmpty()) {
                 item {
                     if (allItems.isEmpty()) CuteEmpty("Your shelf is empty", "Tap New listing to snap your first item. The AI writes the listing for you.")
-                    else CuteEmpty("Nothing here", when (filter) { 1 -> "No sales yet. They're coming!"; 2 -> "All caught up, nothing needs you."; else -> "Nothing to show." })
+                    else CuteEmpty("Nothing here", when (filter) { 1 -> "No sales yet. They're coming!"; 2 -> "All caught up, nothing needs you."; 3 -> "Nothing to relist."; else -> "Nothing to show." })
                 }
             } else {
                 items(shown, key = { it.id }) { item -> ItemCard(item) { onOpen(item.id) } }
@@ -367,7 +369,7 @@ fun ItemCard(item: Item, onClick: () -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Platform.values().forEach { p ->
                         val l = item.listing(p)
-                        if (l.state != ListingState.NONE) StatusPill(p, l)
+                        if (l.state != ListingState.NONE) StatusPill(p, l, relist = p in item.needsRelist)
                     }
                 }
             }
@@ -376,8 +378,8 @@ fun ItemCard(item: Item, onClick: () -> Unit) {
 }
 
 @Composable
-fun StatusPill(p: Platform, l: PlatformListing) {
-    val (bg, fg) = when (l.state) {
+fun StatusPill(p: Platform, l: PlatformListing, relist: Boolean = false) {
+    val (bg, fg) = if (relist) Color(0xFFFFF4C2) to Color(0xFF713F12) else when (l.state) {
         ListingState.LISTED -> Color(0xFFD7F2DF) to Color(0xFF14532D)
         ListingState.SOLD -> Color(0xFFFFD9E0) to Color(0xFF9F1239)
         ListingState.NEEDS_DELIST, ListingState.ERROR -> Color(0xFFFFE0C2) to Color(0xFF9A3412)
@@ -385,7 +387,7 @@ fun StatusPill(p: Platform, l: PlatformListing) {
         else -> Color(0xFFF5EBED) to Color(0xFF6E4A51)
     }
     Text(
-        "${p.short}: ${l.state.label}",
+        "${p.short}: ${if (relist) "🔁 Relist" else l.state.label}",
         fontSize = 12.sp,
         fontWeight = FontWeight.Bold,
         color = fg,

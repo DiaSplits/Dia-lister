@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -281,6 +282,28 @@ fun EditScreen(
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             info?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            val relist = saved?.needsRelist.orEmpty()
+            if (relist.isNotEmpty()) {
+                Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFF4C2), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("🔁 Sold on ${relist.joinToString(" & ") { it.label }} — ${item.quantity} left", fontWeight = FontWeight.Bold, color = Color(0xFF713F12))
+                        Text("Post it again so you can keep selling there. Everything fills in like before.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF713F12))
+                        Button(
+                            onClick = {
+                                val it = save()
+                                val targets = relist.filter { p -> canPost(it, p) }
+                                if (targets.isNotEmpty()) onPost(itemId, targets)
+                            },
+                            enabled = busy == null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Relist on ${relist.joinToString(" & ") { it.label }}") }
+                        TextButton(onClick = {
+                            store.update(itemId) { cur -> relist.fold(cur) { acc, p -> acc.withListing(p, PlatformListing()) } }
+                            relist.forEach { toggles[it] = false }
+                        }) { Text("Don't relist (just keep it on my other sites)") }
+                    }
+                }
+            }
             if (item.sold) {
                 Text(
                     (if (item.soldCount > 1) "Sold out (${item.soldCount} sold). Last one sold " else "Sold ") +

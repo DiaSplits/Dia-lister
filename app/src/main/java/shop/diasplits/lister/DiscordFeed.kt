@@ -45,7 +45,8 @@ object DiscordFeed {
     fun onlineSale(ctx: Context, item: Item, where: Platform, units: Int) = Discord.later(ctx, "online sale") { s ->
         if (!on(s, K.DISCORD_ONLINE)) return@later
         Discord.post(s, Discord.generalChannel(s),
-            "🛒 **Sold on ${where.label}:** ${units}× ${item.tagName.ifBlank { item.title }} · ${item.quantity} left")
+            "🛒 **Sold on ${where.label}:** ${units}× ${item.tagName.ifBlank { item.title }} · ${item.quantity} left" +
+                if (where.isMarketplace) "\n🔁 Relist it on ${where.label} (tap the alert on your phone)." else "")
     }
 
     // ---------------------------------------------------------------- daily recap
