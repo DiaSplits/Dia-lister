@@ -187,6 +187,43 @@ object Marketplaces {
     }
 
     /** JavaScript that fills in the sell form. Photos come from the app through window.DiaLister. */
+    /** The words each site uses for a condition, best match first. */
+    fun conditionLabels(p: Platform, c: String): List<String> {
+        val k = c.trim().lowercase()
+        return when (p) {
+            Platform.DEPOP -> when (k) {
+                "new" -> listOf("Brand new", "New with tags", "New")
+                "like new" -> listOf("Like new", "Used - Excellent", "Excellent")
+                "good" -> listOf("Used - Good", "Good")
+                "fair" -> listOf("Used - Fair", "Fair")
+                "poor" -> listOf("Used - Fair", "Fair", "Poor")
+                else -> emptyList()
+            }
+            Platform.MERCARI -> when (k) {
+                "new" -> listOf("New")
+                "like new" -> listOf("Like new", "Like New")
+                "good" -> listOf("Good")
+                "fair" -> listOf("Fair")
+                "poor" -> listOf("Poor")
+                else -> emptyList()
+            }
+            else -> listOf(c)
+        }
+    }
+
+    /** Depop package size: small for keychains, acrylics and other little goods; medium for figures and bigger items. */
+    fun parcelSize(item: Item): String {
+        val t = (item.category + " " + item.title + " " + item.tagName).lowercase()
+        val small = Regex("keychain|key chain|acrylic|charm|strap|badge|button|pin\\b|sticker|card|photocard|can badge|stand|keyring|clip")
+        val medium = Regex("figure|figurine|nendoroid|statue|plush|prize|pop up parade|luminasta|figma|scale")
+        return when {
+            Regex("keychain|key chain|keyring|acrylic").containsMatchIn(t) -> "Small"
+            medium.containsMatchIn(t) -> "Medium"
+            small.containsMatchIn(t) -> "Small"
+            else -> "Medium"
+        }
+    }
+
     fun fillScript(p: Platform, item: Item, smartPricingOff: Boolean = false): String {
         // Depop has no title field: the title goes at the top of the description.
         val title = if (p == Platform.DEPOP) "" else item.title
@@ -196,10 +233,14 @@ object Marketplaces {
         val pr = JSONObject.quote(item.price)
         val n = item.photos.size
         val sku = JSONObject.quote(if (p == Platform.DEPOP) Barcodes.code(item) else "")
+        val cond = org.json.JSONArray(conditionLabels(p, item.condition)).toString()
+        val brand = JSONObject.quote(if (p == Platform.DEPOP) item.brand else "")
+        val ship = JSONObject.quote(if (p == Platform.DEPOP) parcelSize(item) else "")
         return """
 (function(){
   if (window.__dlRunning) return; window.__dlRunning = true;
-  var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}, sku: $sku};
+  var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}, sku: $sku,
+              cond: $cond, brand: $brand, ship: $ship, depop: ${p == Platform.DEPOP}};
   // Photos are added once per page, even if this script runs again.
   var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0 || !!window.__dlPhotosDone};
   function setVal(el, v){
@@ -290,7 +331,107 @@ object Marketplaces {
     if (done.title && done.desc && done.price && done.photos && smartOk) { window.__dlRunning = false; return; }
     window.__dlTries = (window.__dlTries || 0) + 1;
     if (window.__dlTries < 45) setTimeout(tick, 1000); else window.__dlRunning = false;
+    if (!window.__dlExtras && window.__dlTries >= 2) { window.__dlExtras = true; extras(); }
   }
+
+  // ---------- choices: condition, brand, package size, extra info (found by their labels) ----------
+  function norm(s){ return (s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+  function visible(el){ var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+  function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+  async function waitFor(fn, ms){ var end = Date.now() + ms; while (Date.now() < end) { var v = fn(); if (v) return v; await sleep(250); } return null; }
+  function clickEl(el){
+    var t = el.closest('button,label,[role=radio],[role=option],[role=menuitem],li,a') || el;
+    t.scrollIntoView({block: 'center'}); t.click();
+  }
+  // Element whose own text matches one of the choices; exact matches win, then "starts with".
+  function findText(cands, scope, sel){
+    sel = sel || 'button,[role=radio],[role=option],[role=menuitem],label,li,a,div,span,p';
+    var els = (scope || document).querySelectorAll(sel), best = null, score = 1e9;
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i]; if (!visible(el)) continue;
+      var t = norm(el.innerText || el.textContent); if (!t || t.length > 70) continue;
+      for (var k = 0; k < cands.length; k++) {
+        var c = norm(cands[k]); var sc = -1;
+        if (t === c) sc = t.length; else if (t.indexOf(c) === 0) sc = 100 + t.length;
+        if (sc >= 0 && sc < score) { best = el; score = sc; }
+      }
+    }
+    return best;
+  }
+  // The area of the form around a label like "Condition".
+  function labelEl(re){
+    var els = document.querySelectorAll('label,legend,h2,h3,h4,span,p,div');
+    for (var i = 0; i < els.length; i++) {
+      var t = norm(els[i].innerText || els[i].textContent);
+      if (t && t.length < 40 && re.test(t) && visible(els[i])) return els[i];
+    }
+    return null;
+  }
+  function scopeOf(el, up){ var s = el; for (var i = 0; i < (up || 4) && s && s.parentElement; i++) s = s.parentElement; return s; }
+  function control(re){
+    var els = document.querySelectorAll('select,input,button,[role=combobox],[aria-haspopup]');
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i]; if (!visible(e) || e.type === 'file' || e.type === 'hidden') continue;
+      if (re.test(norm(attrs(e) + ' ' + (e.tagName === 'BUTTON' ? (e.innerText || '') : '')))) return e;
+    }
+    var lab = labelEl(re); if (!lab) return null;
+    var sc = scopeOf(lab, 3);
+    return sc.querySelector('select,[role=combobox],[aria-haspopup],input:not([type=checkbox]):not([type=radio]):not([type=file]),button');
+  }
+  async function choose(re, cands, name){
+    if (!cands || !cands.length) return true;
+    var lab = await waitFor(function(){ return labelEl(re) || control(re); }, 6000);
+    if (!lab) { DiaLister.log(name + ': field not found'); return false; }
+    var c = control(re);
+    if (c && c.tagName === 'SELECT') {
+      for (var i = 0; i < c.options.length; i++) {
+        var ot = norm(c.options[i].text);
+        if (cands.some(function(x){ var n = norm(x); return ot === n || ot.indexOf(n) === 0; })) {
+          c.value = c.options[i].value; c.dispatchEvent(new Event('change', {bubbles: true})); DiaLister.log(name + ' set'); return true;
+        }
+      }
+    }
+    // Option buttons shown right on the form (like Mercari's condition)
+    var direct = findText(cands, scopeOf(lab, 4), 'button,[role=radio],label,[role=option],li,div,span');
+    if (direct && direct !== lab) { clickEl(direct); DiaLister.log(name + ' set'); return true; }
+    // A drop-down: open it, then pick the option
+    if (c) {
+      clickEl(c); await sleep(400);
+      var opt = await waitFor(function(){ return findText(cands, document, '[role=option],[role=menuitem],li,button,label,div,span'); }, 3000);
+      if (opt) { clickEl(opt); DiaLister.log(name + ' set'); return true; }
+    }
+    DiaLister.log(name + ': option not found'); return false;
+  }
+  async function brand(){
+    if (!data.brand) return;
+    var inp = await waitFor(function(){ var c = control(/brand/); return c && c.tagName === 'INPUT' ? c : (c ? c : null); }, 6000);
+    if (!inp) { DiaLister.log('brand: field not found'); return; }
+    if (inp.tagName !== 'INPUT') { clickEl(inp); await sleep(400); inp = document.activeElement && document.activeElement.tagName === 'INPUT' ? document.activeElement : (control(/brand|search/) || inp); }
+    if (inp.tagName === 'INPUT') { inp.focus(); setVal(inp, data.brand); }
+    var opt = await waitFor(function(){ return findText([data.brand], document, '[role=option],li,button,div,span'); }, 3000);
+    if (opt && opt !== inp) { clickEl(opt); DiaLister.log('brand set'); }
+    else if (inp.tagName === 'INPUT') { inp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); DiaLister.log('brand typed'); }
+  }
+  async function extras(){
+    try {
+      await sleep(1200);
+      if (data.depop) {
+        // Open any collapsed "more info" section so its fields (brand, condition, SKU) can be filled.
+        var more = findText(['More info', 'Item info', 'Additional info', 'Add more info', 'Add more details', 'More details', 'Show more'], document, 'button,[role=button],a,summary,div,span');
+        if (more) { clickEl(more); await sleep(600); }
+      }
+      await choose(/^condition|item condition|condition$/, data.cond, 'condition');
+      if (data.depop) {
+        await brand();
+        await choose(/parcel size|package size|parcel|shipping size|package/, data.ship ? [data.ship] : [], 'package size');
+        if (data.sku && !window.__dlSkuDone) {
+          var s2 = control(/\bsku\b/);
+          if (s2 && s2.tagName === 'INPUT' && setVal(s2, data.sku)) { window.__dlSkuDone = true; DiaLister.log('sku set'); }
+        }
+      }
+    } catch (e) { DiaLister.log('extras error ' + e); }
+  }
+
   tick();
 })();
 """.trimIndent()
