@@ -26,6 +26,8 @@ object K {
     const val GEMINI_NO_THINKING = "gemini_no_thinking"
     const val GEMINI_BACKUP_MODEL = "gemini_backup_model"
     const val GEMINI_BACKUP_UNTIL = "gemini_backup_until"
+    const val GEMINI_USED_UP = "gemini_used_up"
+    const val DEFAULT_BACKUPS = "gemini-3.5-flash-lite, gemini-3.1-flash-lite"
     const val USER_AGENT = "user_agent"
     const val WIX_SEEN_ORDERS = "wix_seen_orders"
     const val STRIPE_KEY = "stripe_key"

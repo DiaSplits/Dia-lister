@@ -23,11 +23,30 @@ data class Suggestion(
 object Gemini {
     fun configured(s: Store) = s.str(K.GEMINI_KEY).isNotBlank()
 
-    /** The model to use right now: the backup while the main model's daily limit is used up. */
-    fun currentModel(store: Store): String {
+    /** Main model first, then the backups in the order you listed them. */
+    fun modelChain(store: Store): List<String> {
         val main = store.str(K.GEMINI_MODEL).trim().ifBlank { K.DEFAULT_MODEL }
-        val backup = store.str(K.GEMINI_BACKUP_MODEL).trim()
-        return if (backup.isNotBlank() && System.currentTimeMillis() < store.long(K.GEMINI_BACKUP_UNTIL, 0)) backup else main
+        val backups = store.str(K.GEMINI_BACKUP_MODEL, K.DEFAULT_BACKUPS).split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
+        return (listOf(main) + backups).distinctBy { it.lowercase() }
+    }
+
+    /** Models whose daily limit is used up today (cleared at midnight Pacific). */
+    fun usedUp(store: Store): Set<String> =
+        if (System.currentTimeMillis() < store.long(K.GEMINI_BACKUP_UNTIL, 0))
+            store.str(K.GEMINI_USED_UP).split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+        else emptySet()
+
+    /** The model to use right now: the first in the chain that still has daily requests left. */
+    fun currentModel(store: Store): String {
+        val gone = usedUp(store)
+        val chain = modelChain(store)
+        return chain.firstOrNull { it.lowercase() !in gone } ?: chain.first()
+    }
+
+    private fun markUsedUp(store: Store, model: String) {
+        val gone = usedUp(store) + model.lowercase()
+        store.setStr(K.GEMINI_USED_UP, gone.joinToString(","))
+        store.setLong(K.GEMINI_BACKUP_UNTIL, nextPacificMidnight())
     }
 
     /** When Gemini's daily limits reset: the next midnight, Pacific time. */
@@ -44,7 +63,7 @@ object Gemini {
         val key = store.str(K.GEMINI_KEY).trim()
         if (key.isBlank()) throw ApiException("Add your Gemini API key in Settings first.")
         var model = currentModel(store)
-        val backup = store.str(K.GEMINI_BACKUP_MODEL).trim()
+        val chain = modelChain(store)
         val body = JSONObject().put(
             "contents",
             JSONArray().put(JSONObject().put("role", "user").put("parts", parts)),
@@ -79,13 +98,16 @@ object Gemini {
                 ?: Regex(""""retryDelay"\s*:\s*"([0-9.]+)s"""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?: 15.0
             val daily = text.contains("PerDay", ignoreCase = true) || text.contains("per day", ignoreCase = true)
-            // Daily limit used up: switch to the backup model until the limit resets (midnight Pacific).
-            if ((daily || wait > 40 || attempt >= 2) && backup.isNotBlank() && !model.equals(backup, true)) {
-                store.setLong(K.GEMINI_BACKUP_UNTIL, nextPacificMidnight())
-                model = backup
-                req = build()
-                attempt = 0
-                continue
+            // Daily limit used up: move to the next backup model until the limits reset (midnight Pacific).
+            if (daily || wait > 40 || attempt >= 2) {
+                markUsedUp(store, model)
+                val next = chain.firstOrNull { it.lowercase() !in usedUp(store) }
+                if (next != null) {
+                    model = next
+                    req = build()
+                    attempt = 0
+                    continue
+                }
             }
             if (attempt >= 2 || daily || wait > 40) break
             // Too many requests in a minute: wait as long as Gemini asks, then try again.
@@ -94,7 +116,7 @@ object Gemini {
         }
         if (code == 429) {
             throw ApiException(
-                (if (backup.isNotBlank()) "Both your main and backup Gemini models hit their limits (error 429). " else "Gemini's usage limit was reached (error 429). ") +
+                (if (chain.size > 1) "All your Gemini models hit their limits (error 429). " else "Gemini's usage limit was reached (error 429). ") +
                     "Wait a minute and try again. " +
                     "If it keeps happening, you've used today's free allowance: it resets at midnight Pacific time, " +
                     "or you can turn on billing for your key in Google AI Studio for much higher limits.",

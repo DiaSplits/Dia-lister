@@ -62,7 +62,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
     val scope = rememberCoroutineScope()
     var gemini by remember { mutableStateOf(store.str(K.GEMINI_KEY)) }
     var model by remember { mutableStateOf(store.str(K.GEMINI_MODEL, K.DEFAULT_MODEL)) }
-    var backupModel by remember { mutableStateOf(store.str(K.GEMINI_BACKUP_MODEL)) }
+    var backupModel by remember { mutableStateOf(store.str(K.GEMINI_BACKUP_MODEL, K.DEFAULT_BACKUPS)) }
     var wixKey by remember { mutableStateOf(store.str(K.WIX_KEY)) }
     var wixSite by remember { mutableStateOf(store.str(K.WIX_SITE)) }
     var stripeKey by remember { mutableStateOf(store.str(K.STRIPE_KEY)) }
@@ -249,15 +249,16 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             Secret("Gemini API key", gemini) { gemini = it }
             OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
-                backupModel, { backupModel = it }, label = { Text("Backup model (used when the main one hits its daily limit)") },
-                placeholder = { Text("copy a model name from AI Studio") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                backupModel, { backupModel = it }, label = { Text("Backup models, in order (comma between)") },
+                placeholder = { Text(K.DEFAULT_BACKUPS) }, modifier = Modifier.fillMaxWidth(),
             )
             val until = store.long(K.GEMINI_BACKUP_UNTIL, 0)
+            val nowModel = shop.diasplits.lister.Gemini.currentModel(store)
             Text(
-                if (backupModel.isNotBlank() && System.currentTimeMillis() < until)
-                    "Using the backup model now. Back to your main model at " +
+                if (System.currentTimeMillis() < until && !nowModel.equals(model.trim(), true))
+                    "Using $nowModel now (daily limit reached on the others). Back to your main model at " +
                         java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(until)) + "."
-                else "Daily limits reset at midnight Pacific (3 AM Eastern). The app switches back to your main model on its own.",
+                else "When the main model hits its daily limit, the app moves down this list. Limits reset at midnight Pacific (3 AM Eastern) and it switches back on its own.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
