@@ -162,9 +162,9 @@ fun Modifier.doodleFrame(
         doodleBow(Offset(w / 2f, 2 * u), 46 * u)
         doodleHeart(Offset(w - 16 * u, 14 * u), 30 * u, tilt = 14f)
         doodleSparkle(Offset(w - 42 * u, 2 * u), 16 * u)
-        doodleSparkle(Offset(14 * u, h - 12 * u), 20 * u)
-        doodleTwinkle(Offset(28 * u, h - 22 * u), 14 * u)
-        doodleHeart(Offset(30 * u, h - 2 * u), 13 * u, tilt = -18f)
+        doodleSparkle(Offset(6 * u, h - 6 * u), 20 * u)
+        doodleTwinkleOut(Offset(4 * u, h - 4 * u), 16 * u)
+        doodleHeart(Offset(32 * u, h + 1 * u), 13 * u, tilt = -18f)
     }
 }
 
@@ -177,6 +177,94 @@ fun Modifier.doodleChip(seed: Int, heart: Boolean = true): Modifier = drawWithCo
         DoodleInk.line, style = Stroke(lw, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
     if (heart) doodleHeart(Offset(size.width - 12.dp.toPx(), 12.dp.toPx()), 15.dp.toPx(), tilt = 12f)
+}
+
+/** Pen "twinkle" lines that point out from a corner (down-left), away from the content. */
+private fun DrawScope.doodleTwinkleOut(c: Offset, size: Float, startDeg: Float = 120f) {
+    val sw = size * 0.14f
+    for (deg in listOf(startDeg, startDeg + 30f, startDeg + 60f)) {
+        val a = deg * PI.toFloat() / 180f
+        val s = Offset(c.x + cos(a) * size * 0.75f, c.y + sin(a) * size * 0.75f)
+        val e = Offset(c.x + cos(a) * size * 1.15f, c.y + sin(a) * size * 1.15f)
+        drawLine(DoodleInk.line, s, e, sw, StrokeCap.Round)
+    }
+}
+
+/** A strip of washi tape stuck across a corner. */
+fun DrawScope.doodleTape(c: Offset, length: Float, width: Float, angle: Float, color: Color, dotted: Boolean) {
+    rotate(angle, c) {
+        val l = c.x - length / 2; val r = c.x + length / 2; val t = c.y - width / 2; val b = c.y + width / 2
+        val zig = width / 6
+        val p = Path().apply {
+            moveTo(l, t); lineTo(r, t)
+            // torn ends
+            var y = t; var i = 0
+            while (y < b) { y = (y + zig).coerceAtMost(b); lineTo(if (i % 2 == 0) r - zig * 0.7f else r, y); i++ }
+            lineTo(l, b)
+            y = b; i = 0
+            while (y > t) { y = (y - zig).coerceAtLeast(t); lineTo(if (i % 2 == 0) l + zig * 0.7f else l, y); i++ }
+            close()
+        }
+        drawPath(p, color.copy(alpha = 0.78f))
+        if (dotted) {
+            var x = l + width * 0.45f
+            var row = 0
+            while (x < r - width * 0.3f) {
+                drawCircle(Color.White.copy(alpha = 0.85f), width * 0.09f, Offset(x, c.y + if (row % 2 == 0) -width * 0.18f else width * 0.18f))
+                x += width * 0.35f; row++
+            }
+        } else {
+            var x = l + width * 0.3f
+            while (x < r - width * 0.2f) {
+                drawLine(Color.White.copy(alpha = 0.6f), Offset(x, t), Offset(x + width * 0.5f, b), width * 0.14f)
+                x += width * 0.55f
+            }
+        }
+        drawPath(p, DoodleInk.line.copy(alpha = 0.55f), style = Stroke(width * 0.05f, join = StrokeJoin.Round))
+    }
+}
+
+/**
+ * Doodle outlines for ordinary cards. [variant] picks one of four designs so a list of cards takes turns.
+ * Stickers sit on the corners and edges, away from the text.
+ */
+fun Modifier.doodleCard(variant: Int, corner: Dp = 24.dp, seed: Int = variant * 7 + 1): Modifier = drawWithContent {
+    drawContent()
+    val w = size.width; val h = size.height
+    val u = 1.dp.toPx()
+    val lw = 2.2.dp.toPx()
+    val c = corner.toPx()
+    val v = ((variant % 4) + 4) % 4
+    if (v == 2) {
+        drawPath(
+            wobblyRect(w, h, 6 * u, (c - 5 * u).coerceAtLeast(4f), 0.6f * u, seed + 3, 9 * u),
+            DoodleInk.stitch,
+            style = Stroke(1.6f * u, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6 * u, 5 * u))),
+        )
+    }
+    drawPath(wobblyRect(w, h, lw / 2, c, 1.2f * u, seed, 10 * u), DoodleInk.line, style = Stroke(lw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(wobblyRect(w, h, lw / 2 + u, c, 1.5f * u, seed + 11, 14 * u), DoodleInk.line.copy(alpha = 0.3f), style = Stroke(lw * 0.45f, cap = StrokeCap.Round))
+    when (v) {
+        0 -> { // hearts: big heart on the top-right corner, little one beside it
+            doodleHeart(Offset(w - 6 * u, 4 * u), 26 * u, tilt = 16f)
+            doodleHeart(Offset(w - 30 * u, -3 * u), 13 * u, tilt = -10f)
+            doodleSparkle(Offset(4 * u, h - 4 * u), 15 * u)
+        }
+        1 -> { // washi tape on two corners
+            doodleTape(Offset(8 * u, 3 * u), 44 * u, 15 * u, -38f, Color(0xFFF7A8C0), dotted = true)
+            doodleTape(Offset(w - 8 * u, h - 3 * u), 44 * u, 15 * u, -38f, Color(0xFFFFE38A), dotted = false)
+        }
+        2 -> { // stitched with a little bow on the top-left
+            doodleBow(Offset(22 * u, 1 * u), 30 * u)
+            doodleSparkle(Offset(w - 5 * u, h - 6 * u), 14 * u)
+        }
+        else -> { // sparkles: a cluster at the bottom-right, a tiny heart top-left
+            doodleSparkle(Offset(w - 6 * u, h - 6 * u), 22 * u)
+            doodleSparkle(Offset(w - 26 * u, h + 3 * u), 12 * u, fill = Color(0xFFF7A8C0))
+            doodleTwinkleOut(Offset(w - 2 * u, h - 2 * u), 14 * u, startDeg = 0f)
+            doodleHeart(Offset(3 * u, 4 * u), 14 * u, tilt = -16f)
+        }
+    }
 }
 
 @Suppress("unused") private fun dist(a: Offset, b: Offset) = sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))

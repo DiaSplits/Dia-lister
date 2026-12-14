@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -147,7 +148,7 @@ fun InventoryScreen(
         LazyColumn(
             modifier = Modifier.padding(pad).fillMaxSize(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 110.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header: logo, greeting, round buttons
             item {
@@ -246,7 +247,7 @@ fun InventoryScreen(
                     onClick = onEvents,
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().doodleCard(variant = 1, seed = 21),
                 ) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -289,7 +290,7 @@ fun InventoryScreen(
                     else CuteEmpty("Nothing here", when (filter) { 1 -> "No sales yet. They're coming!"; 2 -> "All caught up, nothing needs you."; 3 -> "Nothing to relist."; else -> "Nothing to show." })
                 }
             } else {
-                items(shown, key = { it.id }) { item -> ItemCard(item) { onOpen(item.id) } }
+                itemsIndexed(shown, key = { _, it -> it.id }) { i, item -> ItemCard(item, look = i % 4) { onOpen(item.id) } }
             }
         }
     }
@@ -337,10 +338,11 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ItemCard(item: Item, onClick: () -> Unit) {
+fun ItemCard(item: Item, look: Int = 0, onClick: () -> Unit) {
+    // The list takes turns between four doodle designs.
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().doodleCard(variant = look),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
         elevation = CardDefaults.cardElevation(0.dp),
