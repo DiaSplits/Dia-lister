@@ -92,6 +92,10 @@ fun InventoryScreen(
     var syncing by remember { mutableStateOf(false) }
     var filter by remember { mutableIntStateOf(0) }
     var lastMsg by remember { mutableStateOf(store.str(K.LAST_SYNC_MSG)) }
+    val live = allItems.count { !it.sold }
+    val soldUnits = allItems.sumOf { it.soldCount }
+    val needsAction = allItems.count { i -> i.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR } }
+
     fun refresh() {
         if (syncing) return
         syncing = true
