@@ -1,5 +1,7 @@
 package shop.diasplits.lister
 
+import android.util.Log
+
 import android.content.Context
 import android.util.Base64
 import okhttp3.Request
@@ -22,6 +24,13 @@ data class Suggestion(
 
 object Gemini {
     fun configured(s: Store) = s.str(K.GEMINI_KEY).isNotBlank()
+
+    /** Last reason a backup model was skipped (shown in Settings). */
+    @Volatile var lastRefusal: String = ""
+
+    /** Google's own explanation from an error reply. */
+    fun errorMessage(text: String): String =
+        runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrNull()?.ifBlank { null } ?: text.take(300)
 
     /** Main model first, then the backups in the order you listed them. */
     fun modelChain(store: Store): List<String> {
@@ -93,6 +102,15 @@ object Gemini {
                 req = build()
                 continue
             }
+            // A backup model that rejects the request (wrong name, unsupported setting, not available):
+            // skip it for today and try the next one in the list.
+            if (code in listOf(400, 403, 404) && !model.equals(chain.first(), true)) {
+                Log.w("DiaLister", "Gemini $model refused ($code): ${text.take(300)}")
+                lastRefusal = "$model: " + errorMessage(text)
+                markUsedUp(store, model)
+                val next = chain.firstOrNull { it.lowercase() !in usedUp(store) }
+                if (next != null) { model = next; req = build(); attempt = 0; continue }
+            }
             if (code != 429) break
             val wait = Regex("""retry in ([0-9.]+)s""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?: Regex(""""retryDelay"\s*:\s*"([0-9.]+)s"""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
@@ -122,7 +140,7 @@ object Gemini {
                     "or you can turn on billing for your key in Google AI Studio for much higher limits.",
             )
         }
-        if (code !in 200..299) throw ApiException("Gemini error $code: ${text.take(300)}")
+        if (code !in 200..299) throw ApiException("Gemini error $code ($model): ${errorMessage(text)}")
         val o = JSONObject(text)
         val cand = o.optJSONArray("candidates")?.optJSONObject(0)
             ?: throw ApiException("Gemini gave no answer (it may have blocked the image).")

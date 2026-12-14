@@ -258,7 +258,8 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                 if (System.currentTimeMillis() < until && !nowModel.equals(model.trim(), true))
                     "Using $nowModel now (daily limit reached on the others). Back to your main model at " +
                         java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(until)) + "."
-                else "When the main model hits its daily limit, the app moves down this list. Limits reset at midnight Pacific (3 AM Eastern) and it switches back on its own.",
+                else "When the main model hits its daily limit, the app moves down this list. Limits reset at midnight Pacific (3 AM Eastern) and it switches back on its own." +
+                    (shop.diasplits.lister.Gemini.lastRefusal.takeIf { it.isNotBlank() }?.let { "\nLast skipped: $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
