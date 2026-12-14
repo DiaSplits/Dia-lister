@@ -88,6 +88,9 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
         store.setStr(K.GEMINI_KEY, gemini.trim())
         store.setStr(K.GEMINI_MODEL, model.trim().ifBlank { K.DEFAULT_MODEL })
         store.setStr(K.GEMINI_BACKUP_MODEL, backupModel.trim())
+        // Saving gives every model a fresh try (e.g. after fixing a model name).
+        store.setStr(K.GEMINI_USED_UP, "")
+        store.setStr(K.GEMINI_THINK_REFUSERS, "")
         store.setStr(K.WIX_KEY, wixKey.trim())
         store.setStr(K.WIX_SITE, wixSite.trim())
         store.setStr(K.STRIPE_KEY, stripeKey.trim())

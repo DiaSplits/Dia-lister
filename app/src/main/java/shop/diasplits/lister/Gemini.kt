@@ -80,8 +80,13 @@ object Gemini {
         // Keep each request lean: cap the answer length and skip "thinking" (these are simple tasks).
         val gen = JSONObject().put("temperature", 0.4).put("maxOutputTokens", maxTokens)
         if (json) gen.put("responseMimeType", "application/json")
-        val noThinking = store.bool(K.GEMINI_NO_THINKING, true)
-        if (noThinking) gen.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        // Models that rejected the "no thinking" setting before (remembered per model).
+        fun refusesNoThinking(m: String) = store.str(K.GEMINI_THINK_REFUSERS).split(",").any { it.trim().equals(m, true) }
+        fun applyThinking() {
+            if (refusesNoThinking(model)) gen.remove("thinkingConfig")
+            else gen.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        }
+        applyThinking()
         body.put("generationConfig", gen)
         fun build() = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
@@ -95,9 +100,11 @@ object Gemini {
         while (true) {
             val r = Http.call(req)
             code = r.first; text = r.second
-            // Some models don't accept the "no thinking" setting: remember that and resend without it.
-            if (code == 400 && noThinking && text.contains("thinking", ignoreCase = true) && gen.has("thinkingConfig")) {
-                store.setBool(K.GEMINI_NO_THINKING, false)
+            // Some models don't accept the "no thinking" setting (often just "invalid argument"):
+            // remember that for this model and resend without it.
+            if (code == 400 && gen.has("thinkingConfig")) {
+                val list = store.str(K.GEMINI_THINK_REFUSERS).split(",").map { it.trim() }.filter { it.isNotBlank() } + model
+                store.setStr(K.GEMINI_THINK_REFUSERS, list.distinct().joinToString(","))
                 gen.remove("thinkingConfig")
                 req = build()
                 continue
@@ -109,7 +116,7 @@ object Gemini {
                 lastRefusal = "$model: " + errorMessage(text)
                 markUsedUp(store, model)
                 val next = chain.firstOrNull { it.lowercase() !in usedUp(store) }
-                if (next != null) { model = next; req = build(); attempt = 0; continue }
+                if (next != null) { model = next; applyThinking(); req = build(); attempt = 0; continue }
             }
             if (code != 429) break
             val wait = Regex("""retry in ([0-9.]+)s""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
@@ -122,6 +129,7 @@ object Gemini {
                 val next = chain.firstOrNull { it.lowercase() !in usedUp(store) }
                 if (next != null) {
                     model = next
+                    applyThinking()
                     req = build()
                     attempt = 0
                     continue
