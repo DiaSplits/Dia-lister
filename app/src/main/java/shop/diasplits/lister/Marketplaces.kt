@@ -195,10 +195,11 @@ object Marketplaces {
         val d = JSONObject.quote(desc)
         val pr = JSONObject.quote(item.price)
         val n = item.photos.size
+        val sku = JSONObject.quote(if (p == Platform.DEPOP) Barcodes.code(item) else "")
         return """
 (function(){
   if (window.__dlRunning) return; window.__dlRunning = true;
-  var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}};
+  var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}, sku: $sku};
   // Photos are added once per page, even if this script runs again.
   var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0 || !!window.__dlPhotosDone};
   function setVal(el, v){
@@ -254,6 +255,20 @@ object Marketplaces {
   }
   function tick(){
     var smartOk = smartPricingOff();
+    // Depop: put the item's code in the SKU field (same code as the barcode label and website).
+    if (data.sku && !window.__dlSkuDone) {
+      var s = find('input', /\bsku\b|stock keeping/);
+      if (!s) {
+        var labels = document.querySelectorAll('label');
+        for (var li = 0; li < labels.length && !s; li++) {
+          if (!/\bsku\b/i.test(labels[li].textContent || '')) continue;
+          var lab = labels[li];
+          s = (lab.htmlFor && document.getElementById(lab.htmlFor)) || lab.querySelector('input') ||
+              (lab.parentElement && lab.parentElement.querySelector('input:not([type=checkbox]):not([type=radio]):not([type=file])'));
+        }
+      }
+      if (s && setVal(s, data.sku)) window.__dlSkuDone = true;
+    }
     if (!done.title) { var t = find('input', /title|what are you selling|item name|name/); if (t && setVal(t, data.title)) done.title = true; }
     if (!done.desc) { var d = find('textarea', /desc|tell|about|detail/) || document.querySelector('textarea'); if (d && setVal(d, data.desc)) done.desc = true; }
     if (!done.price) { var p = find('input', /price|amount/); if (p && setVal(p, data.price)) done.price = true; }
