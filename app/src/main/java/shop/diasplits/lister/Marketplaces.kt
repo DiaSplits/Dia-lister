@@ -295,7 +295,30 @@ object Marketplaces {
     }
     return false;
   }
+  // Depop shows a popup about fees when you start a new listing. Close it so the fill can carry on.
+  function dismissPopups(){
+    if (!data.depop) return false;
+    var boxes = document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],[class*=odal],[class*=ialog],[class*=verlay],[class*=heet]');
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i];
+      var r = b.getBoundingClientRect(); if (r.width < 50 || r.height < 50) continue;
+      var txt = (b.innerText || '').toLowerCase();
+      if (!/fee|payment|depop payments|selling cost|transaction/.test(txt)) continue;
+      if (/sku|description|condition/.test(txt) && txt.length > 1500) continue; // that's the form, not a popup
+      var btns = b.querySelectorAll('button,[role=button],a');
+      var pick = null, close = null;
+      for (var j = 0; j < btns.length; j++) {
+        var bt = btns[j], l = ((bt.innerText || '') + ' ' + (bt.getAttribute('aria-label') || '')).trim().toLowerCase();
+        if (/^(got it|ok|okay|continue|understood|i understand|dismiss|done|next|start listing|sounds good|confirm)\b/.test(l)) { pick = bt; break; }
+        if (!close && /close|dismiss|^x$|×/.test(l)) close = bt;
+      }
+      var hit = pick || close;
+      if (hit) { hit.click(); DiaLister.log('Closed Depop popup: ' + ((hit.innerText || hit.getAttribute('aria-label') || '').trim())); return true; }
+    }
+    return false;
+  }
   function tick(){
+    dismissPopups();
     var smartOk = smartPricingOff();
     // Depop: put the item's code in the SKU field (same code as the barcode label and website).
     if (data.sku && !window.__dlSkuDone) {
@@ -429,9 +452,10 @@ object Marketplaces {
   // Runs on its own (not tied to the main fill), in a few passes because these fields can appear late.
   async function extras(){
     var ok = window.__dlOk = window.__dlOk || {};
-    for (var pass = 0; pass < 4; pass++) {
+    for (var pass = 0; pass < 6; pass++) {
       try {
         await sleep(pass === 0 ? 1500 : 4000);
+        if (dismissPopups()) await sleep(800);
         if (!data.cond.length && !data.depop) break; // nothing extra to fill on this site
         if (userBusy()) continue;
         if (data.depop && !ok.more) {
