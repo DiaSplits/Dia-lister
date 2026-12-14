@@ -431,8 +431,6 @@ fun ExpenseDialog(store: Store, eventId: String, existing: Expense?, onDismiss: 
                 val cents = ((amount.toDoubleOrNull() ?: 0.0) * 100).roundToLong()
                 val x = Expense(existing?.id ?: java.util.UUID.randomUUID().toString(), category, cents, note.trim(), date, receipt)
                 es.addExpense(eventId, x)
-                // A new receipt image goes to the phone's Pictures/DiaLister Receipts folder too.
-                if (receipt != null && receipt != existing?.receipt) scope.launch(Dispatchers.IO) { es.saveReceiptToPhone(ctx, eventId, x) }
                 onDismiss()
             }) { Text("Save") }
         },
@@ -479,7 +477,6 @@ fun rememberReceiptScanner(store: Store, eventId: () -> String?, onStatus: (Stri
                         note = (info?.note?.ifBlank { null } ?: "Receipt") + " (check amount)", receipt = path)
                 }
                 es.addExpense(id, x)
-                withContext(Dispatchers.IO) { es.saveReceiptToPhone(ctx, id, x) }
             }
             onStatus(
                 buildString {

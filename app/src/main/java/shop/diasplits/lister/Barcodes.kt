@@ -214,13 +214,17 @@ object Barcodes {
             val f = File(dir, name)
             FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
             uris += FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+            // Keep a copy in the phone's photos: Pictures/DiaLister Labels
+            Images.saveToGallery(ctx, f.absolutePath, "Pictures/DiaLister Labels", name, "image/png")
         }
         items.forEach { item ->
+            // Friendly file names, e.g. "Miku · Luminasta 16th - price tag - DL-3F9A21BC.png"
+            val nm = item.tagName.ifBlank { item.title }.replace(Regex("[^A-Za-z0-9 ._-]"), " ").replace(Regex("\\s+"), " ").trim().take(40).ifBlank { "Item" }
             when (kind) {
-                Kind.MINI -> save("mini-${code(item)}.png", miniTag(ctx, item))
+                Kind.MINI -> save("$nm - mini tag - ${code(item)}.png", miniTag(ctx, item))
                 else -> {
-                    if (kind != Kind.BARCODE) save("price-${code(item)}.png", priceTag(ctx, item))
-                    if (kind != Kind.PRICE) save("barcode-${code(item)}.png", label(item))
+                    if (kind != Kind.BARCODE) save("$nm - price tag - ${code(item)}.png", priceTag(ctx, item))
+                    if (kind != Kind.PRICE) save("$nm - barcode - ${code(item)}.png", label(item))
                 }
             }
         }
