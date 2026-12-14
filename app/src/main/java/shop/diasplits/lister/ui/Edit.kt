@@ -505,6 +505,12 @@ fun EditScreen(
                     }
                 }
             }
+            if (saved != null) {
+                OutlinedButton(
+                    onClick = { save(); store.get(itemId)?.let { shop.diasplits.lister.Barcodes.share(ctx, listOf(it)) } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Print barcode label (${shop.diasplits.lister.Barcodes.code(item)})") }
+            }
             Spacer(Modifier.height(40.dp))
         }
     }

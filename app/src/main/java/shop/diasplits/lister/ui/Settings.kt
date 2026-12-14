@@ -169,6 +169,19 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             ) { Text("Copy my Wix shop to Stripe") }
             stripeMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
+            Section("Barcode labels")
+            Text(
+                "Each item gets a barcode. Print labels, stick them on, then tap the cart button on the home screen at markets to scan and mark items sold everywhere.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(
+                onClick = {
+                    val inStock = store.items.value.filter { !it.sold }
+                    if (inStock.isEmpty()) msg = "No items in stock to label." else shop.diasplits.lister.Barcodes.share(ctx, inStock)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Print labels for everything in stock") }
+
             Section("AI (Google Gemini)")
             Secret("Gemini API key", gemini) { gemini = it }
             OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())

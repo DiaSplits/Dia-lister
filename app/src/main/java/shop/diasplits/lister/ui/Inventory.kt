@@ -1,6 +1,15 @@
 package shop.diasplits.lister.ui
 
 import androidx.compose.foundation.background
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import shop.diasplits.lister.Barcodes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
@@ -80,6 +89,26 @@ fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, o
     var syncing by remember { mutableStateOf(false) }
     var filter by remember { mutableIntStateOf(0) }
     var lastMsg by remember { mutableStateOf(store.str(K.LAST_SYNC_MSG)) }
+    var scannedId by remember { mutableStateOf<String?>(null) }
+    var scanMiss by remember { mutableStateOf<String?>(null) }
+    var marketMsg by remember { mutableStateOf<String?>(null) }
+    var marketBusy by remember { mutableStateOf(false) }
+
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { r ->
+        val code = r.contents ?: return@rememberLauncherForActivityResult
+        val hit = Barcodes.find(store.items.value, code)
+        marketMsg = null
+        if (hit != null) scannedId = hit.id else scanMiss = code
+    }
+    fun scan() {
+        scanner.launch(
+            ScanOptions()
+                .setDesiredBarcodeFormats(ScanOptions.CODE_128, ScanOptions.QR_CODE)
+                .setPrompt("Scan an item's barcode")
+                .setBeepEnabled(true)
+                .setOrientationLocked(false),
+        )
+    }
 
     val live = allItems.count { !it.sold }
     val soldUnits = allItems.sumOf { it.soldCount }
@@ -139,6 +168,8 @@ fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, o
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    RoundButton(Icons.Filled.ShoppingCart, "Market mode: scan a barcode") { scan() }
+                    Spacer(Modifier.width(10.dp))
                     RoundButton(Icons.Filled.Refresh, "Check for sales now") { refresh() }
                     Spacer(Modifier.width(10.dp))
                     RoundButton(Icons.Filled.Settings, "Settings", onSettings)
@@ -207,6 +238,58 @@ fun InventoryScreen(store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, o
                 items(shown, key = { it.id }) { item -> ItemCard(item) { onOpen(item.id) } }
             }
         }
+    }
+    scannedId?.let { id ->
+        val item = allItems.firstOrNull { it.id == id }
+        if (item == null) { scannedId = null; return@let }
+        AlertDialog(
+            onDismissRequest = { if (!marketBusy) scannedId = null },
+            title = { Text(item.title.ifBlank { "Item" }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item.photos.firstOrNull()?.let {
+                        AsyncImage(
+                            model = File(it), contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(18.dp)),
+                        )
+                    }
+                    Text(
+                        (if (item.price.isNotBlank()) "$${item.price}" else "No price") +
+                            if (item.sold) " · Sold out" else " · ${item.quantity} in stock",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (marketBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    marketMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                }
+            },
+            confirmButton = {
+                if (marketMsg == null && !item.sold) {
+                    Button(enabled = !marketBusy, onClick = {
+                        marketBusy = true
+                        scope.launch {
+                            val r = try { SyncEngine.markSold(ctx, id, null, "") } catch (e: Exception) { "Couldn't update: ${e.message}" }
+                            marketMsg = "✓ Sold 1. " + r.substringAfter(" — ", r)
+                            marketBusy = false
+                        }
+                    }) { Text("Sold 1") }
+                } else {
+                    Button(enabled = !marketBusy, onClick = { scannedId = null; marketMsg = null; scan() }) { Text("Scan next") }
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !marketBusy, onClick = { scannedId = null; marketMsg = null }) { Text("Close") }
+            },
+        )
+    }
+
+    scanMiss?.let { code ->
+        AlertDialog(
+            onDismissRequest = { scanMiss = null },
+            title = { Text("Not found") },
+            text = { Text("No item in DiaLister has the code $code.") },
+            confirmButton = { Button(onClick = { scanMiss = null; scan() }) { Text("Scan again") } },
+            dismissButton = { TextButton(onClick = { scanMiss = null }) { Text("Close") } },
+        )
     }
 }
 
