@@ -24,7 +24,7 @@ object K {
     const val STYLE_NOTES = "style_notes"
     const val EDITS_SINCE_NOTES = "edits_since_notes"
     const val GEMINI_NO_THINKING = "gemini_no_thinking"
-    const val GEMINI_THINK_REFUSERS = "gemini_think_refusers"
+    const val GEMINI_THINK_REFUSERS = "gemini_think_refusers_v2"
     const val GEMINI_BACKUP_MODEL = "gemini_backup_model"
     const val GEMINI_BACKUP_UNTIL = "gemini_backup_until"
     const val GEMINI_USED_UP = "gemini_used_up"
