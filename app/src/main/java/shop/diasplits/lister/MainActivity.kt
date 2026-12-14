@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Updater.cleanup(this) // delete the downloaded update file once it's installed
         handle(intent)
         setContent { DiaTheme { AppRoot(deepLink) } }
     }

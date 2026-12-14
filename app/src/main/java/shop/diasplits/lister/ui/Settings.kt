@@ -68,6 +68,8 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
     var stripeKey by remember { mutableStateOf(store.str(K.STRIPE_KEY)) }
     var stripeMsg by remember { mutableStateOf<String?>(null) }
     var stripeBusy by remember { mutableStateOf(false) }
+    var updateMsg by remember { mutableStateOf<String?>(null) }
+    var foundUpdate by remember { mutableStateOf<shop.diasplits.lister.Updater.Update?>(null) }
     var reader by remember { mutableStateOf(store.str(K.READER)) }
     var salesTax by remember { mutableStateOf(store.str(K.SALES_TAX)) }
     var ebayId by remember { mutableStateOf(store.str(K.EBAY_ID)) }
@@ -247,6 +249,23 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(label) }
             }
+
+            Section("App updates")
+            val ver = remember { shop.diasplits.lister.Updater.currentVersion(ctx) }
+            Text("You have version ${ver.second} (build ${ver.first}).", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(
+                onClick = {
+                    updateMsg = "Checking…"
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) } }
+                        r.onSuccess { u -> if (u == null) updateMsg = "You're up to date ✓" else { updateMsg = null; foundUpdate = u } }
+                            .onFailure { updateMsg = it.message }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Check for updates") }
+            updateMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            foundUpdate?.let { UpdateDialog(it) { foundUpdate = null } }
 
             Section("AI (Google Gemini)")
             Secret("Gemini API key", gemini) { gemini = it }

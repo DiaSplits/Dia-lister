@@ -7,6 +7,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
 
@@ -32,3 +34,15 @@ jobs:
         with:
           name: DiaLister-apk
           path: app/build/outputs/apk/release/*.apk
+
+      # Publish each version as a plain .apk so the app can update itself (no zip to download).
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VC=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
+          VN=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/*.apk DiaLister.apk
+          gh release create "v$VC" DiaLister.apk --title "DiaLister $VN" --notes "Version $VN (build $VC)" --latest \
+            || gh release upload "v$VC" DiaLister.apk --clobber

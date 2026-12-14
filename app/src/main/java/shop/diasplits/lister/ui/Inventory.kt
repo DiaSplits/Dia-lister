@@ -1,6 +1,9 @@
 package shop.diasplits.lister.ui
 
 import androidx.compose.foundation.background
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -92,6 +95,12 @@ fun InventoryScreen(
     var syncing by remember { mutableStateOf(false) }
     var filter by remember { mutableIntStateOf(0) }
     var lastMsg by remember { mutableStateOf(store.str(K.LAST_SYNC_MSG)) }
+    var update by remember { mutableStateOf<shop.diasplits.lister.Updater.Update?>(null) }
+    var showUpdate by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        update = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) }.getOrNull() }
+    }
+
     val live = allItems.count { !it.sold }
     val soldUnits = allItems.sumOf { it.soldCount }
     val needsAction = allItems.count { i -> i.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR } }
@@ -155,6 +164,27 @@ fun InventoryScreen(
                     RoundButton(Icons.Filled.Refresh, "Check for sales now") { refresh() }
                     Spacer(Modifier.width(10.dp))
                     RoundButton(Icons.Filled.Settings, "Settings", onSettings)
+                }
+            }
+
+            // Update available
+            update?.let { u ->
+                item {
+                    Surface(
+                        onClick = { showUpdate = true },
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("✿ Update available: ${u.versionName}", style = MaterialTheme.typography.titleMedium)
+                                Text("Tap to install. No zip needed.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text("›", style = MaterialTheme.typography.headlineMedium)
+                        }
+                    }
                 }
             }
 
@@ -250,6 +280,7 @@ fun InventoryScreen(
             }
         }
     }
+    if (showUpdate) update?.let { UpdateDialog(it) { showUpdate = false } }
 }
 
 @Composable

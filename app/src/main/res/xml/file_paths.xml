@@ -3,4 +3,5 @@
     <cache-path name="camera" path="camera/" />
     <cache-path name="labels" path="labels/" />
     <cache-path name="exports" path="exports/" />
+    <cache-path name="updates" path="updates/" />
 </paths>
