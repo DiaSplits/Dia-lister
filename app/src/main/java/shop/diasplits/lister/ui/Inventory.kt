@@ -202,7 +202,7 @@ fun InventoryScreen(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     shape = RoundedCornerShape(28.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.padding(top = 16.dp, bottom = 6.dp).fillMaxWidth().doodleFrame(),
                 ) {
                     Column(
                         Modifier.paint(
@@ -213,8 +213,8 @@ fun InventoryScreen(
                         Text("Live right now", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                         Text("$live", style = MaterialTheme.typography.displayMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            MiniStat("Sold", "$soldUnits", Modifier.weight(1f))
-                            MiniStat("Needs action", "$needsAction", Modifier.weight(1f))
+                            MiniStat("Sold", "$soldUnits", Modifier.weight(1f).doodleChip(seed = 4))
+                            MiniStat("Needs action", "$needsAction", Modifier.weight(1f).doodleChip(seed = 9, heart = false))
                         }
                         if (syncing) {
                             LinearProgressIndicator(
@@ -313,7 +313,6 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
         color = Color.White.copy(alpha = 0.9f), shape = RoundedCornerShape(18.dp), modifier = modifier,
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF4A6BD)),
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(label, style = MaterialTheme.typography.bodySmall)
