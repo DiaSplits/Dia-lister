@@ -41,6 +41,31 @@ object Marketplaces {
         return id
     }
 
+    /** Finds the first web link in pasted text (share text often has words around the link). */
+    fun firstLink(text: String): String? =
+        Regex("""https?://\S+""").find(text)?.value?.trimEnd('.', ',', ')', '>', '"', '\'')
+
+    /**
+     * Works out the listing ID from a pasted link, including the short share links the apps give
+     * (merc.li/…, depop.app.link/…). Follows the redirect and also looks inside the page. Blocking.
+     */
+    fun resolveListing(p: Platform, text: String): String? {
+        parseListing(p, text)?.let { return it }
+        val link = firstLink(text) ?: return null
+        return try {
+            val req = Request.Builder().url(link)
+                .header("User-Agent", Http.userAgent)
+                .header("Accept", "text/html")
+                .build()
+            Http.client.newCall(req).execute().use { r ->
+                parseListing(p, r.request.url.toString())
+                    ?: r.body?.string()?.let { body -> parseListing(p, body.replace("\\/", "/")) }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun canonicalUrl(p: Platform, id: String): String = when (p) {
         Platform.MERCARI -> "https://www.mercari.com/us/item/$id/"
         Platform.DEPOP -> "https://www.depop.com/products/$id/"

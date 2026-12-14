@@ -519,17 +519,31 @@ fun EditScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val id = Marketplaces.parseListing(p, link.trim())
-                    if (id == null) {
-                        error = "That doesn't look like a ${p.label} listing link."
-                    } else {
-                        save()
-                        store.update(itemId) {
-                            it.withListing(p, PlatformListing(ListingState.LISTED, id, Marketplaces.canonicalUrl(p, id)))
-                        }
-                        toggles[p] = true
-                    }
+                    val text = link.trim()
                     pasteFor = null
+                    error = null
+                    save()
+                    scope.launch {
+                        busy = "Checking the link…"
+                        val id = withContext(Dispatchers.IO) { Marketplaces.resolveListing(p, text) }
+                        busy = null
+                        if (id != null) {
+                            store.update(itemId) {
+                                it.withListing(p, PlatformListing(ListingState.LISTED, id, Marketplaces.canonicalUrl(p, id)))
+                            }
+                            toggles[p] = true
+                            info = "${p.label} link saved."
+                        } else {
+                            val web = Marketplaces.firstLink(text)
+                            if (web != null) {
+                                // Let the in-app browser follow the link; the listing is saved when its page opens.
+                                toggles[p] = true
+                                onOpenWeb(p, web, itemId)
+                            } else {
+                                error = "That doesn't look like a ${p.label} listing link."
+                            }
+                        }
+                    }
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { pasteFor = null }) { Text("Cancel") } },
