@@ -55,6 +55,9 @@ import shop.diasplits.lister.Http
 import shop.diasplits.lister.Images
 import shop.diasplits.lister.K
 import shop.diasplits.lister.ListingState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
 import shop.diasplits.lister.Marketplaces
 import shop.diasplits.lister.PlatformListing
 import shop.diasplits.lister.Screen
@@ -64,6 +67,7 @@ import shop.diasplits.lister.WebMode
 /** Gives the sell-page script access to the listing photos. */
 class PhotoBridge(
     private val photos: List<String>,
+    private val onLog: (String) -> Unit = {},
     private val onProgress: (Boolean, Boolean, Boolean, Boolean) -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -78,7 +82,7 @@ class PhotoBridge(
     }
 
     @JavascriptInterface
-    fun log(s: String) { Log.d("DiaLister", s) }
+    fun log(s: String) { Log.d("DiaLister", s); main.post { onLog(s) } }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -91,6 +95,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     var progress by remember { mutableStateOf("Waiting for the form to load…") }
+    val fieldStatus = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     var captured by remember { mutableStateOf<String?>(null) }
     var fileCb by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var linkDialog by remember { mutableStateOf(false) }
@@ -125,7 +130,10 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     /** Fills the sell form. Automatic runs never restart one already going; "Fill again" does. */
     fun inject(manual: Boolean = false) {
         val js = fillJs ?: return
-        if (manual) webView?.evaluateJavascript("window.__dlRunning=false;", null)
+        if (manual) {
+            webView?.evaluateJavascript("window.__dlRunning=false;window.__dlExtras=false;window.__dlOk={};", null)
+            fieldStatus.clear()
+        }
         webView?.evaluateJavascript("window.__dlTries=0;", null)
         webView?.evaluateJavascript(js, null)
     }
@@ -214,14 +222,54 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                 WebMode.POST -> Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(progress, style = MaterialTheme.typography.bodySmall)
+                        if (fieldStatus.isNotEmpty()) Text(
+                            fieldStatus.entries.joinToString("  ") { (k, v) -> (if (v) "✓ " else "✗ ") + k },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        // Tap to copy anything the form didn't take
+                        if (item != null && p != null) {
+                            val chips = buildList {
+                                if (p == Platform.DEPOP) add("SKU" to shop.diasplits.lister.Barcodes.code(item))
+                                if (p == Platform.DEPOP && item.brand.isNotBlank()) add("Brand" to item.brand)
+                                Marketplaces.conditionLabels(p, item.condition).firstOrNull()?.let { add("Condition" to it) }
+                                if (p == Platform.DEPOP) add("Size" to Marketplaces.parcelSize(item))
+                                if (item.price.isNotBlank()) add("Price" to item.price)
+                            }
+                            Row(
+                                Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                chips.forEach { (label, value) ->
+                                    Surface(
+                                        onClick = {
+                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText(label, value))
+                                            android.widget.Toast.makeText(ctx, "Copied $label: $value", android.widget.Toast.LENGTH_SHORT).show()
+                                        },
+                                        shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                    ) {
+                                        Text("$label: $value  ⧉", style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                    }
+                                }
+                            }
+                        }
                         Text(
-                            "Pick category, condition and shipping, then post. Afterwards, open the new listing so the app saves its link." +
-                                " (The description is also on your clipboard.)",
+                            "Tap a chip to copy it. Pick category and anything not ticked, then post. Afterwards, open the new listing so the app saves its link.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { inject(manual = true) }) { Text("Fill again") }
-                            if (captured != null) Text("✓ Listing link saved", color = MaterialTheme.colorScheme.primary)
+                            TextButton(onClick = {
+                                webView?.evaluateJavascript(FORM_REPORT_JS) { raw ->
+                                    val txt = runCatching { org.json.JSONArray("[$raw]").getString(0) }.getOrDefault(raw ?: "")
+                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                        .putExtra(android.content.Intent.EXTRA_TEXT, "DiaLister form report (${p?.label})\n\n$txt")
+                                    ctx.startActivity(android.content.Intent.createChooser(send, "Send form report"))
+                                }
+                            }) { Text("Form report") }
+                            if (captured != null) Text("✓ Link saved", color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -248,7 +296,11 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         addJavascriptInterface(
-                            PhotoBridge(item?.photos ?: emptyList()) { t, d, pr, ph ->
+                            PhotoBridge(item?.photos ?: emptyList(), onLog = { msg ->
+                                // "Condition set" / "Brand: field not found" -> checklist in the banner
+                                val name = msg.substringBefore(":").substringBefore(" set").substringBefore(" typed").trim()
+                                if (name in listOf("Condition", "Brand", "Package size", "SKU")) fieldStatus[name] = msg.contains(" set") || msg.contains(" typed")
+                            }) { t, d, pr, ph ->
                                 fun m(b: Boolean) = if (b) "✓" else "…"
                                 progress = "Filled in: ${m(t)} title  ${m(d)} description  ${m(pr)} price  ${m(ph)} photos"
                             },
@@ -334,3 +386,23 @@ private fun Banner(text: String) {
         Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(12.dp))
     }
 }
+
+
+/** Lists the form's fields and labels (no values you typed) so autofill can be matched to the page. */
+private const val FORM_REPORT_JS = """
+(function(){
+  function vis(e){ var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+  function t(s){ return (s || '').replace(/\s+/g, ' ').trim().slice(0, 50); }
+  var out = [location.hostname + location.pathname];
+  var els = document.querySelectorAll('input,select,textarea,button,[role=combobox],[role=radio],[role=switch],[role=listbox],[aria-haspopup],label,legend,h2,h3');
+  for (var i = 0; i < els.length && out.length < 260; i++) {
+    var e = els[i]; if (!vis(e)) continue;
+    var tag = e.tagName.toLowerCase(), bits = [tag];
+    ['type','name','id','placeholder','aria-label','data-testid','role'].forEach(function(a){ var v = e.getAttribute(a); if (v) bits.push(a + '=' + t(v)); });
+    if (tag === 'label' || tag === 'legend' || tag === 'h2' || tag === 'h3' || tag === 'button' || e.getAttribute('role')) bits.push('"' + t(e.innerText) + '"');
+    if (tag === 'select') bits.push('options: ' + Array.prototype.slice.call(e.options, 0, 8).map(function(o){ return t(o.text); }).join(' | '));
+    out.push(bits.join(' '));
+  }
+  return out.join('\n');
+})();
+"""

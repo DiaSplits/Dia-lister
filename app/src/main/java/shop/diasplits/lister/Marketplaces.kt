@@ -331,7 +331,6 @@ object Marketplaces {
     if (done.title && done.desc && done.price && done.photos && smartOk) { window.__dlRunning = false; return; }
     window.__dlTries = (window.__dlTries || 0) + 1;
     if (window.__dlTries < 45) setTimeout(tick, 1000); else window.__dlRunning = false;
-    if (!window.__dlExtras && window.__dlTries >= 2) { window.__dlExtras = true; extras(); }
   }
 
   // ---------- choices: condition, brand, package size, extra info (found by their labels) ----------
@@ -403,36 +402,43 @@ object Marketplaces {
     DiaLister.log(name + ': option not found'); return false;
   }
   async function brand(){
-    if (!data.brand) return;
+    if (!data.brand) return true;
     var inp = await waitFor(function(){ var c = control(/brand/); return c && c.tagName === 'INPUT' ? c : (c ? c : null); }, 6000);
-    if (!inp) { DiaLister.log('brand: field not found'); return; }
+    if (!inp) { DiaLister.log('Brand: field not found'); return false; }
     if (inp.tagName !== 'INPUT') { clickEl(inp); await sleep(400); inp = document.activeElement && document.activeElement.tagName === 'INPUT' ? document.activeElement : (control(/brand|search/) || inp); }
     if (inp.tagName === 'INPUT') { inp.focus(); setVal(inp, data.brand); }
     var opt = await waitFor(function(){ return findText([data.brand], document, '[role=option],li,button,div,span'); }, 3000);
-    if (opt && opt !== inp) { clickEl(opt); DiaLister.log('brand set'); }
-    else if (inp.tagName === 'INPUT') { inp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); DiaLister.log('brand typed'); }
+    if (opt && opt !== inp) { clickEl(opt); DiaLister.log('Brand set'); return true; }
+    if (inp.tagName === 'INPUT') { inp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); DiaLister.log('Brand typed'); return true; }
+    return false;
   }
+  // Runs on its own (not tied to the main fill), in a few passes because these fields can appear late.
   async function extras(){
-    try {
-      await sleep(1200);
-      if (data.depop) {
-        // Open any collapsed "more info" section so its fields (brand, condition, SKU) can be filled.
-        var more = findText(['More info', 'Item info', 'Additional info', 'Add more info', 'Add more details', 'More details', 'Show more'], document, 'button,[role=button],a,summary,div,span');
-        if (more) { clickEl(more); await sleep(600); }
-      }
-      await choose(/^condition|item condition|condition$/, data.cond, 'condition');
-      if (data.depop) {
-        await brand();
-        await choose(/parcel size|package size|parcel|shipping size|package/, data.ship ? [data.ship] : [], 'package size');
-        if (data.sku && !window.__dlSkuDone) {
-          var s2 = control(/\bsku\b/);
-          if (s2 && s2.tagName === 'INPUT' && setVal(s2, data.sku)) { window.__dlSkuDone = true; DiaLister.log('sku set'); }
+    var ok = window.__dlOk = window.__dlOk || {};
+    for (var pass = 0; pass < 4; pass++) {
+      try {
+        await sleep(pass === 0 ? 1500 : 4000);
+        if (data.depop && !ok.more) {
+          var more = findText(['More info', 'Item info', 'Additional info', 'Add more info', 'Add more details', 'More details', 'Show more'], document, 'button,[role=button],a,summary');
+          if (more) { clickEl(more); ok.more = true; await sleep(700); }
         }
-      }
-    } catch (e) { DiaLister.log('extras error ' + e); }
+        if (!ok.cond && data.cond.length) ok.cond = await choose(/^condition|item condition|condition$/, data.cond, 'Condition');
+        if (data.depop) {
+          if (!ok.brand && data.brand) ok.brand = await brand();
+          if (!ok.ship && data.ship) ok.ship = await choose(/parcel size|package size|parcel|shipping size|package/, [data.ship], 'Package size');
+          if (!ok.sku && data.sku) {
+            var s2 = control(/\bsku\b/) || find('input', /\bsku\b/);
+            if (s2 && s2.tagName === 'INPUT' && setVal(s2, data.sku)) { ok.sku = true; window.__dlSkuDone = true; DiaLister.log('SKU set'); }
+            else if (pass === 3) DiaLister.log('SKU: field not found');
+          }
+        }
+        if ((ok.cond || !data.cond.length) && (!data.depop || ((ok.brand || !data.brand) && (ok.ship || !data.ship) && (ok.sku || !data.sku)))) break;
+      } catch (e) { DiaLister.log('extras error ' + e); }
+    }
   }
 
   tick();
+  if (!window.__dlExtras) { window.__dlExtras = true; extras(); }
 })();
 """.trimIndent()
     }
