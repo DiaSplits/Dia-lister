@@ -97,6 +97,7 @@ fun EditScreen(
     store: Store,
     itemIdArg: String?,
     onBack: () -> Unit,
+    onSaved: (String) -> Unit = {},
     onPost: (String, List<Platform>) -> Unit,
     onOpenWeb: (Platform?, String, String?) -> Unit,
 ) {
@@ -160,6 +161,7 @@ fun EditScreen(
         val oldQty = store.get(itemId)?.quantity
         val it = current()
         store.upsert(it)
+        onSaved(itemId)
         qtyEdited = false
         qty = it.quantity.toString()
         val wix = it.listing(Platform.WIX)
@@ -396,10 +398,10 @@ fun EditScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { if (query.isNotBlank()) onOpenWeb(null, Pricing.ebaySoldUrl(query), null) }) {
+                TextButton(onClick = { if (query.isNotBlank()) { save(); onOpenWeb(null, Pricing.ebaySoldUrl(query), null) } }) {
                     Text("See eBay sold")
                 }
-                TextButton(onClick = { if (query.isNotBlank()) onOpenWeb(Platform.MERCARI, Pricing.mercariSoldUrl(query), null) }) {
+                TextButton(onClick = { if (query.isNotBlank()) { save(); onOpenWeb(Platform.MERCARI, Pricing.mercariSoldUrl(query), null) } }) {
                     Text("See Mercari sold")
                 }
             }
@@ -426,7 +428,7 @@ fun EditScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.fillMaxWidth().clickable(enabled = c.url.isNotBlank()) {
-                                        onOpenWeb(null, c.url, null)
+                                        save(); onOpenWeb(null, c.url, null)
                                     }.padding(vertical = 2.dp),
                                 )
                             }
@@ -456,7 +458,7 @@ fun EditScreen(
                         )
                     }
                     Row {
-                        if (l.url.isNotBlank()) TextButton(onClick = { onOpenWeb(p, l.url, itemId) }) {
+                        if (l.url.isNotBlank()) TextButton(onClick = { save(); onOpenWeb(p, l.url, itemId) }) {
                             Text(if (l.state == ListingState.NEEDS_DELIST) "Open & remove" else "Open")
                         }
                         if (p.isMarketplace && l.url.isBlank() && (l.state == ListingState.LISTED || (l.state == ListingState.NONE && toggles[p] == true && saved != null))) TextButton(onClick = {

@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateListOf
@@ -94,7 +95,11 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
 
     BackHandler(enabled = stack.size > 1) { pop() }
 
-    when (val s = stack.last()) {
+    val top = stack.last()
+    // A fresh screen for every step (so Depop opens in a new browser after Mercari).
+    // Edit screens keep their state when a new item gets its ID.
+    key(stack.size, if (top is Screen.Edit) Screen.Edit::class else top) {
+    when (val s = top) {
         Screen.Inventory -> InventoryScreen(
             store = store,
             onNew = { push(Screen.Edit(null)) },
@@ -112,6 +117,11 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
             store = store,
             itemIdArg = s.itemId,
             onBack = { pop() },
+            onSaved = { id ->
+                // A new listing was saved: remember its ID so coming back reopens it instead of a blank one.
+                val i = stack.lastIndex
+                if ((stack[i] as? Screen.Edit)?.itemId == null) stack[i] = Screen.Edit(id)
+            },
             onOpenWeb = { p, url, itemId -> push(Screen.Web(WebMode.VIEW, p, url, itemId)) },
             onPost = { itemId, platforms ->
                 if (Platform.WIX in platforms) {
@@ -151,5 +161,6 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
                 }
             },
         )
+    }
     }
 }
