@@ -122,9 +122,11 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
         }
     }
 
-    fun inject() {
+    /** Fills the sell form. Automatic runs never restart one already going; "Fill again" does. */
+    fun inject(manual: Boolean = false) {
         val js = fillJs ?: return
-        webView?.evaluateJavascript("window.__dlRunning=false;window.__dlTries=0;", null)
+        if (manual) webView?.evaluateJavascript("window.__dlRunning=false;", null)
+        webView?.evaluateJavascript("window.__dlTries=0;", null)
         webView?.evaluateJavascript(js, null)
     }
 
@@ -200,7 +202,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { inject() }) { Text("Fill again") }
+                            TextButton(onClick = { inject(manual = true) }) { Text("Fill again") }
                             if (captured != null) Text("✓ Listing link saved", color = MaterialTheme.colorScheme.primary)
                         }
                     }

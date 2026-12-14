@@ -174,7 +174,8 @@ object Marketplaces {
 (function(){
   if (window.__dlRunning) return; window.__dlRunning = true;
   var data = {title: $t, desc: $d, price: $pr, n: $n};
-  var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0};
+  // Photos are added once per page, even if this script runs again.
+  var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0 || !!window.__dlPhotosDone};
   function setVal(el, v){
     try {
       var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -208,16 +209,16 @@ object Marketplaces {
     if (!done.title) { var t = find('input', /title|what are you selling|item name|name/); if (t && setVal(t, data.title)) done.title = true; }
     if (!done.desc) { var d = find('textarea', /desc|tell|about|detail/) || document.querySelector('textarea'); if (d && setVal(d, data.desc)) done.desc = true; }
     if (!done.price) { var p = find('input', /price|amount/); if (p && setVal(p, data.price)) done.price = true; }
-    if (!done.photos) {
+    if (!done.photos && !window.__dlPhotosDone) {
       var f = document.querySelector('input[type=file]');
       if (f) {
+        window.__dlPhotosDone = true;
         try {
           var dt = new DataTransfer();
           var count = f.multiple ? data.n : 1;
           for (var i = 0; i < count; i++) dt.items.add(b64ToFile(DiaLister.photo(i), 'photo' + (i+1) + '.jpg'));
           f.files = dt.files;
           f.dispatchEvent(new Event('change', {bubbles:true}));
-          f.dispatchEvent(new Event('input', {bubbles:true}));
         } catch(e) { DiaLister.log('photo error ' + e); }
         done.photos = true;
       }
