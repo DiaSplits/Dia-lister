@@ -25,6 +25,11 @@ data class Suggestion(
 object Gemini {
     fun configured(s: Store) = s.str(K.GEMINI_KEY).isNotBlank()
 
+    /** Gemini gets its own time limit (75 s) so a slow model doesn't hang the app. */
+    private val geminiClient by lazy {
+        Http.client.newBuilder().readTimeout(75, java.util.concurrent.TimeUnit.SECONDS).callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+
     /** Last reason a backup model was skipped (shown in Settings). */
     @Volatile var lastRefusal: String = ""
 
@@ -77,14 +82,19 @@ object Gemini {
             "contents",
             JSONArray().put(JSONObject().put("role", "user").put("parts", parts)),
         )
-        // Keep each request lean: cap the answer length and skip "thinking" (these are simple tasks).
-        val gen = JSONObject().put("temperature", 0.4).put("maxOutputTokens", maxTokens)
+        // Keep each request quick and lean: cap the answer length and keep "thinking" low.
+        // (Thinking tokens count toward the cap, so leave some room.)
+        val gen = JSONObject().put("maxOutputTokens", maxTokens + 1024)
         if (json) gen.put("responseMimeType", "application/json")
-        // Models that rejected the "no thinking" setting before (remembered per model).
-        fun refusesNoThinking(m: String) = store.str(K.GEMINI_THINK_REFUSERS).split(",").any { it.trim().equals(m, true) }
+        // Models that rejected our thinking setting before (remembered per model).
+        fun refusesThinkingSetting(m: String) = store.str(K.GEMINI_THINK_REFUSERS).split(",").any { it.trim().equals(m, true) }
         fun applyThinking() {
-            if (refusesNoThinking(model)) gen.remove("thinkingConfig")
-            else gen.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            val g3 = model.lowercase().startsWith("gemini-3")
+            // Gemini 3 models use thinkingLevel (default is "high", which is slow); older ones use thinkingBudget.
+            if (refusesThinkingSetting(model)) gen.remove("thinkingConfig")
+            else gen.put("thinkingConfig", if (g3) JSONObject().put("thinkingLevel", "low") else JSONObject().put("thinkingBudget", 0))
+            // Temperature isn't recommended for Gemini 3 models.
+            if (g3) gen.remove("temperature") else gen.put("temperature", 0.4)
         }
         applyThinking()
         body.put("generationConfig", gen)
@@ -98,7 +108,18 @@ object Gemini {
         var code: Int
         var text: String
         while (true) {
-            val r = Http.call(req)
+            val r = try {
+                geminiClient.newCall(req).execute().use { it.code to (it.body?.string() ?: "") }
+            } catch (e: java.io.IOException) {
+                // Took too long or the connection dropped: try the next model in the list for this request.
+                val i = chain.indexOfFirst { it.equals(model, true) }
+                val next = chain.drop(i + 1).firstOrNull { it.lowercase() !in usedUp(store) }
+                if (next != null) { Log.w("DiaLister", "Gemini $model: ${e.message}; trying $next"); model = next; applyThinking(); req = build(); attempt = 0; continue }
+                throw ApiException(
+                    if (e is java.net.SocketTimeoutException) "Gemini took too long to answer. Check your connection and try again."
+                    else "Couldn't reach Gemini: ${e.message}",
+                )
+            }
             code = r.first; text = r.second
             // Some models don't accept the "no thinking" setting (often just "invalid argument"):
             // remember that for this model and resend without it.
