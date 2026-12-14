@@ -73,6 +73,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
     var ebaySecret by remember { mutableStateOf(store.str(K.EBAY_SECRET)) }
     var insights by remember { mutableStateOf(store.bool(K.EBAY_INSIGHTS, false)) }
     var autoDelist by remember { mutableStateOf(store.bool(K.AUTO_DELIST, true)) }
+    var smartOff by remember { mutableStateOf(store.bool(K.MERCARI_SMART_OFF, true)) }
     var samples by remember { mutableStateOf(store.samplesText()) }
     var styleNotes by remember { mutableStateOf(store.str(K.STYLE_NOTES)) }
     var msg by remember { mutableStateOf<String?>(null) }
@@ -94,6 +95,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
         store.setStr(K.EBAY_SECRET, ebaySecret.trim())
         store.setBool(K.EBAY_INSIGHTS, insights)
         store.setBool(K.AUTO_DELIST, autoDelist)
+        store.setBool(K.MERCARI_SMART_OFF, smartOff)
         defaults.forEach { (p, v) -> store.setBool(K.default(p), v) }
         if (samples.trim() != store.samplesText().trim()) {
             store.replaceSamples(samples.split(Regex("\\n\\s*---+\\s*\\n")).filter { it.isNotBlank() })
@@ -253,6 +255,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             Section("Posting defaults")
             Platform.values().forEach { p -> Toggle("Turn on ${p.label} for new listings", defaults[p] == true) { defaults[p] = it } }
             Toggle("Try to remove listings automatically when sold elsewhere", autoDelist) { autoDelist = it }
+            Toggle("Turn off Mercari Smart Pricing when posting", smartOff) { smartOff = it }
 
             Section("Your writing style")
             Text(

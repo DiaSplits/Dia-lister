@@ -17,6 +17,7 @@ object K {
     const val EBAY_SECRET = "ebay_secret"
     const val EBAY_INSIGHTS = "ebay_insights"
     const val AUTO_DELIST = "auto_delist"
+    const val MERCARI_SMART_OFF = "mercari_smart_pricing_off"
     const val LAST_WIX_CHECK = "last_wix_check"
     const val LAST_SYNC = "last_sync"
     const val LAST_SYNC_MSG = "last_sync_msg"

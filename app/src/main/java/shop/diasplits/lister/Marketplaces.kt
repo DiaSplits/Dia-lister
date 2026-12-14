@@ -187,7 +187,7 @@ object Marketplaces {
     }
 
     /** JavaScript that fills in the sell form. Photos come from the app through window.DiaLister. */
-    fun fillScript(p: Platform, item: Item): String {
+    fun fillScript(p: Platform, item: Item, smartPricingOff: Boolean = false): String {
         // Depop has no title field: the title goes at the top of the description.
         val title = if (p == Platform.DEPOP) "" else item.title
         val desc = if (p == Platform.DEPOP && item.title.isNotBlank()) item.title + "\n\n" + item.description else item.description
@@ -198,7 +198,7 @@ object Marketplaces {
         return """
 (function(){
   if (window.__dlRunning) return; window.__dlRunning = true;
-  var data = {title: $t, desc: $d, price: $pr, n: $n};
+  var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}};
   // Photos are added once per page, even if this script runs again.
   var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0 || !!window.__dlPhotosDone};
   function setVal(el, v){
@@ -230,7 +230,30 @@ object Marketplaces {
     for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
     return new File([arr], name, {type: 'image/jpeg'});
   }
+  // Mercari: switch Smart Pricing off once (if you turn it back on yourself, it's left alone).
+  function smartPricingOff(){
+    if (!data.smartOff || window.__dlSmartDone) return true;
+    var nodes = document.querySelectorAll('label, span, p, div, h2, h3');
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (n.children.length > 3) continue;
+      if (!/smart\s*pricing/i.test(n.textContent || '')) continue;
+      var box = n;
+      for (var up = 0; up < 5 && box; up++) {
+        var sw = box.querySelector('input[type=checkbox], [role=switch], button[aria-checked], button[aria-pressed]');
+        if (sw) {
+          var on = sw.checked === true || sw.getAttribute('aria-checked') === 'true' || sw.getAttribute('aria-pressed') === 'true';
+          if (on) { sw.click(); DiaLister.log('Smart Pricing switched off'); }
+          window.__dlSmartDone = true;
+          return true;
+        }
+        box = box.parentElement;
+      }
+    }
+    return false;
+  }
   function tick(){
+    var smartOk = smartPricingOff();
     if (!done.title) { var t = find('input', /title|what are you selling|item name|name/); if (t && setVal(t, data.title)) done.title = true; }
     if (!done.desc) { var d = find('textarea', /desc|tell|about|detail/) || document.querySelector('textarea'); if (d && setVal(d, data.desc)) done.desc = true; }
     if (!done.price) { var p = find('input', /price|amount/); if (p && setVal(p, data.price)) done.price = true; }
@@ -249,7 +272,7 @@ object Marketplaces {
       }
     }
     DiaLister.progress(done.title, done.desc, done.price, done.photos);
-    if (done.title && done.desc && done.price && done.photos) { window.__dlRunning = false; return; }
+    if (done.title && done.desc && done.price && done.photos && smartOk) { window.__dlRunning = false; return; }
     window.__dlTries = (window.__dlTries || 0) + 1;
     if (window.__dlTries < 45) setTimeout(tick, 1000); else window.__dlRunning = false;
   }

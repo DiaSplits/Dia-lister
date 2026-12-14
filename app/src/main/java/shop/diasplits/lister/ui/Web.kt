@@ -106,7 +106,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     }
 
     val fillJs = remember {
-        if (screen.mode == WebMode.POST && item != null && p != null) Marketplaces.fillScript(p, item) else null
+        if (screen.mode == WebMode.POST && item != null && p != null) Marketplaces.fillScript(p, item, store.bool(K.MERCARI_SMART_OFF, true)) else null
     }
 
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
