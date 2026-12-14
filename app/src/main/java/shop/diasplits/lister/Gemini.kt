@@ -23,11 +23,28 @@ data class Suggestion(
 object Gemini {
     fun configured(s: Store) = s.str(K.GEMINI_KEY).isNotBlank()
 
+    /** The model to use right now: the backup while the main model's daily limit is used up. */
+    fun currentModel(store: Store): String {
+        val main = store.str(K.GEMINI_MODEL).trim().ifBlank { K.DEFAULT_MODEL }
+        val backup = store.str(K.GEMINI_BACKUP_MODEL).trim()
+        return if (backup.isNotBlank() && System.currentTimeMillis() < store.long(K.GEMINI_BACKUP_UNTIL, 0)) backup else main
+    }
+
+    /** When Gemini's daily limits reset: the next midnight, Pacific time. */
+    fun nextPacificMidnight(): Long {
+        val c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/Los_Angeles"))
+        c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        c.set(java.util.Calendar.HOUR_OF_DAY, 0); c.set(java.util.Calendar.MINUTE, 0)
+        c.set(java.util.Calendar.SECOND, 30); c.set(java.util.Calendar.MILLISECOND, 0)
+        return c.timeInMillis
+    }
+
     /** Blocking. */
     fun generate(store: Store, parts: JSONArray, json: Boolean, maxTokens: Int = 2048): String {
         val key = store.str(K.GEMINI_KEY).trim()
         if (key.isBlank()) throw ApiException("Add your Gemini API key in Settings first.")
-        val model = store.str(K.GEMINI_MODEL).trim().ifBlank { K.DEFAULT_MODEL }
+        var model = currentModel(store)
+        val backup = store.str(K.GEMINI_BACKUP_MODEL).trim()
         val body = JSONObject().put(
             "contents",
             JSONArray().put(JSONObject().put("role", "user").put("parts", parts)),
@@ -57,18 +74,28 @@ object Gemini {
                 req = build()
                 continue
             }
-            if (code != 429 || attempt >= 2) break
-            // Too many requests: wait as long as Gemini asks (up to 40 s), then try again.
+            if (code != 429) break
             val wait = Regex("""retry in ([0-9.]+)s""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?: Regex(""""retryDelay"\s*:\s*"([0-9.]+)s"""").find(text)?.groupValues?.get(1)?.toDoubleOrNull()
                 ?: 15.0
-            if (wait > 40) break
+            val daily = text.contains("PerDay", ignoreCase = true) || text.contains("per day", ignoreCase = true)
+            // Daily limit used up: switch to the backup model until the limit resets (midnight Pacific).
+            if ((daily || wait > 40 || attempt >= 2) && backup.isNotBlank() && !model.equals(backup, true)) {
+                store.setLong(K.GEMINI_BACKUP_UNTIL, nextPacificMidnight())
+                model = backup
+                req = build()
+                attempt = 0
+                continue
+            }
+            if (attempt >= 2 || daily || wait > 40) break
+            // Too many requests in a minute: wait as long as Gemini asks, then try again.
             Thread.sleep(((wait + 1) * 1000).toLong())
             attempt++
         }
         if (code == 429) {
             throw ApiException(
-                "Gemini's usage limit was reached (error 429). Wait a minute and try again. " +
+                (if (backup.isNotBlank()) "Both your main and backup Gemini models hit their limits (error 429). " else "Gemini's usage limit was reached (error 429). ") +
+                    "Wait a minute and try again. " +
                     "If it keeps happening, you've used today's free allowance: it resets at midnight Pacific time, " +
                     "or you can turn on billing for your key in Google AI Studio for much higher limits.",
             )

@@ -24,6 +24,8 @@ object K {
     const val STYLE_NOTES = "style_notes"
     const val EDITS_SINCE_NOTES = "edits_since_notes"
     const val GEMINI_NO_THINKING = "gemini_no_thinking"
+    const val GEMINI_BACKUP_MODEL = "gemini_backup_model"
+    const val GEMINI_BACKUP_UNTIL = "gemini_backup_until"
     const val USER_AGENT = "user_agent"
     const val WIX_SEEN_ORDERS = "wix_seen_orders"
     const val STRIPE_KEY = "stripe_key"
