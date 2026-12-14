@@ -167,6 +167,8 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
     var expenseDialog by remember { mutableStateOf<Expense?>(null) }
     var newExpense by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var scanMsg by remember { mutableStateOf<String?>(null) }
+    val scanner = rememberReceiptScanner(store, { eventId }) { scanMsg = it }
 
     if (e == null) { onBack(); return }
     val sales = allSales.filter { it.eventId == eventId }.sortedByDescending { it.time }
@@ -242,8 +244,15 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
                     TextButton(onClick = { newExpense = true }) { Text("+ Add cost") }
                 }
             }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { scanner.camera() }, modifier = Modifier.weight(1f)) { Text("📷 Scan receipt") }
+                    OutlinedButton(onClick = { scanner.gallery() }, modifier = Modifier.weight(1f)) { Text("Pick screenshots") }
+                }
+                scanMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)) }
+            }
             if (e.expenses.isEmpty()) item {
-                Text("Add hotel, gas, tolls, table fees and more. You can snap or upload a receipt and the AI fills in the amount.",
+                Text("Scan receipts or pick booking screenshots and they're added here automatically, or tap + Add cost to type one in.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(e.expenses, key = { it.id }) { x ->
@@ -433,6 +442,68 @@ fun ExpenseDialog(store: Store, eventId: String, existing: Expense?, onDismiss: 
             }
         },
     )
+}
+
+// ---------------------------------------------------------------- quick receipt scanning
+
+/** Takes or picks receipt images and adds each one to the event's costs automatically. */
+class ReceiptScanner(val camera: () -> Unit, val gallery: () -> Unit)
+
+@Composable
+fun rememberReceiptScanner(store: Store, eventId: () -> String?, onStatus: (String?) -> Unit): ReceiptScanner {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val es = remember { EventStore.get(ctx) }
+    var camUri by remember { mutableStateOf<android.net.Uri?>(null) }
+
+    fun process(uris: List<android.net.Uri>) {
+        val id = eventId() ?: run { onStatus("Pick an event first."); return }
+        if (uris.isEmpty()) return
+        scope.launch {
+            var added = 0; var unread = 0; var total = 0L
+            uris.forEachIndexed { i, u ->
+                onStatus("Reading receipt ${i + 1} of ${uris.size}…")
+                val path = withContext(Dispatchers.IO) { Images.importUri(ctx, u) } ?: run { unread++; return@forEachIndexed }
+                val info = if (Gemini.configured(store)) withContext(Dispatchers.IO) { runCatching { Gemini.readReceipt(store, path) }.getOrNull() } else null
+                if (info?.amountCents != null && info.amountCents > 0) {
+                    es.addExpense(id, Expense(category = info.category, amountCents = info.amountCents, note = info.note,
+                        date = info.date ?: System.currentTimeMillis(), receipt = path))
+                    added++; total += info.amountCents
+                } else {
+                    // Keep the image as a $0 "Other" cost so nothing is lost; tap it to type the amount.
+                    es.addExpense(id, Expense(category = info?.category ?: "Other", amountCents = 0,
+                        note = (info?.note?.ifBlank { null } ?: "Receipt") + " (check amount)", receipt = path))
+                    unread++
+                }
+            }
+            onStatus(
+                buildString {
+                    if (added > 0) append("Added $added receipt(s) · ${money(total)}. ")
+                    if (unread > 0) append("$unread couldn't be read — they're saved at $0, tap to type the amount.")
+                }.trim(),
+            )
+        }
+    }
+
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { process(it) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val u = camUri
+        if (ok && u != null) process(listOf(u))
+    }
+    return remember {
+        ReceiptScanner(
+            camera = {
+                val dir = File(ctx.cacheDir, "camera").apply { mkdirs() }
+                val f = File(dir, "receipt_${System.currentTimeMillis()}.jpg")
+                val u = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+                camUri = u
+                camera.launch(u)
+            },
+            gallery = {
+                gallery.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+        )
+    }
 }
 
 // ---------------------------------------------------------------- small pieces

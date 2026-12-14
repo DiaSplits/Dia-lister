@@ -218,6 +218,8 @@ fun InventoryScreen(
                 val es = remember { shop.diasplits.lister.EventStore.get(ctx) }
                 val evs by es.events.collectAsState()
                 val cur = es.currentEvent()
+                var receiptMsg by remember { mutableStateOf<String?>(null) }
+                val scanner = shop.diasplits.lister.ui.rememberReceiptScanner(store, { es.currentEvent()?.id }) { receiptMsg = it }
                 Surface(
                     onClick = onEvents,
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -233,8 +235,14 @@ fun InventoryScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (cur != null) {
+                            TextButton(onClick = { scanner.camera() }) { Text("📷 Receipt") }
+                        }
                         Text("›", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
                     }
+                }
+                receiptMsg?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
                 }
             }
 
