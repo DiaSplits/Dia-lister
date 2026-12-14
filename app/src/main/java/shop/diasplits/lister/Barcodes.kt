@@ -30,8 +30,8 @@ object Barcodes {
         return items.firstOrNull { code(it) == c } ?: items.firstOrNull { code(it).removePrefix("DL-") == c }
     }
 
-    /** Label size: 50 × 30 mm at 203 dpi, the Phomemo M110's common label. The printer app scales it for other sizes. */
-    private const val W = 400
+    /** Label size: 40 × 30 mm at 203 dpi (Phomemo M110). One size for every label, so there's no swapping rolls. */
+    private const val W = 320
     private const val H = 240
 
     fun label(item: Item): Bitmap {
@@ -76,12 +76,16 @@ object Barcodes {
         val code = code(item)
         val top = 80f
         val barH = 110
+        // The bars encode the code without "DL-" so each bar can be drawn thicker on the narrow label
+        // (scanning still finds the item either way). Bars are whole pixels wide for clean thermal printing.
         val m = MultiFormatWriter().encode(
-            code, BarcodeFormat.CODE_128, W - 2 * pad.toInt(), barH, mapOf(EncodeHintType.MARGIN to 0),
+            code.removePrefix("DL-"), BarcodeFormat.CODE_128, 0, 1, mapOf(EncodeHintType.MARGIN to 0),
         )
+        val avail = W - 2 * pad.toInt() - 8
+        val scale = (avail / m.width).coerceAtLeast(1)
         val bar = Paint().apply { color = Color.BLACK }
-        val offX = (W - m.width) / 2f
-        for (x in 0 until m.width) if (m.get(x, 0)) c.drawRect(offX + x, top, offX + x + 1, top + barH, bar)
+        val offX = (W - m.width * scale) / 2f
+        for (x in 0 until m.width) if (m.get(x, 0)) c.drawRect(offX + x * scale, top, offX + (x + 1) * scale, top + barH, bar)
 
         // Code text
         val codePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -91,7 +95,7 @@ object Barcodes {
         return bmp
     }
 
-    /** A price tag for the front of the wrap: flower + DIA SPLITS, the item name, and the price as big as it fits. */
+    /** A 40 × 30 mm price tag for the front of the wrap: flower + DIA SPLITS, the item name, and the price as big as it fits. */
     fun priceTag(ctx: Context, item: Item): Bitmap {
         val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -103,8 +107,9 @@ object Barcodes {
             val src = android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.logo_flower)
             c.drawBitmap(Bitmap.createScaledBitmap(src, 52, 52, true), 12f, 10f, null)
         }
-        val brand = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 34f; typeface = bold }
-        c.drawText("DIA SPLITS", 72f, 48f, brand)
+        val brand = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 32f; typeface = bold }
+        while (brand.measureText("DIA SPLITS") > W - 72f - 12f && brand.textSize > 20f) brand.textSize -= 1f
+        c.drawText("DIA SPLITS", 72f, 47f, brand)
 
         // Short name, one line, shrunk to fit before cutting off
         val np = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 22f; typeface = bold }

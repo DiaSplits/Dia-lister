@@ -521,7 +521,7 @@ fun EditScreen(
                 }
             }
             if (saved != null) {
-                Text("Labels (50 × 30 mm, print with Print Master)", style = MaterialTheme.typography.titleSmall)
+                Text("Labels (40 × 30 mm, print with Print Master)", style = MaterialTheme.typography.titleSmall)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = tagName, onValueChange = { tagName = it.take(32) },
@@ -557,7 +557,7 @@ fun EditScreen(
                 OutlinedButton(
                     onClick = { save(); printLabels(shop.diasplits.lister.Barcodes.Kind.MINI) },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Mini tag for keychains (40 × 30 mm, QR + price)") }
+                ) { Text("Mini tag for keychains (QR + price)") }
                 Text("Code: ${shop.diasplits.lister.Barcodes.code(item)}", style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(40.dp))
