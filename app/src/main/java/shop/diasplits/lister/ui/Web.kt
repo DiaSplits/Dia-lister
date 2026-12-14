@@ -99,6 +99,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     val fieldStatus = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     var askPosted by remember { mutableStateOf(false) }
     var bannerOpen by remember { mutableStateOf(true) }
+    var confirmBrowser by remember { mutableStateOf(false) }
     var captured by remember { mutableStateOf<String?>(null) }
     var fileCb by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var linkDialog by remember { mutableStateOf(false) }
@@ -218,11 +219,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(if (bannerOpen) "DiaLister helper" else progress, style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1, modifier = Modifier.weight(1f))
-                            TextButton(onClick = {
-                                val u = webView?.url ?: return@TextButton
-                                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))
-                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                            }) { Text("Open in browser") }
+                            TextButton(onClick = { confirmBrowser = true }) { Text("Open in browser") }
                             TextButton(onClick = { bannerOpen = !bannerOpen }) { Text(if (bannerOpen) "Hide ▲" else "Show ▼") }
                         }
                         if (bannerOpen) {
@@ -279,8 +276,9 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                         }
                     }
                 }
-                WebMode.VIEW -> if (findingListing) Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                WebMode.VIEW -> if (findingListing && bannerOpen) Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        TextButton(onClick = { bannerOpen = false }) { Text("Hide ▲") }
                         Text(
                             "Go to your listings and open this item. The app saves its link as soon as the listing page opens.",
                             style = MaterialTheme.typography.bodySmall,
@@ -390,6 +388,28 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
         )
     }
 
+    if (confirmBrowser) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmBrowser = false },
+            title = { Text("Open in your browser?") },
+            text = {
+                Text(
+                    "Your browser can't see what DiaLister filled in, so the form there starts empty. " +
+                        "To keep it: tap the site's Save draft button here first, then open your drafts in the browser or the site's app.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBrowser = false
+                    val u = webView?.url ?: return@TextButton
+                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }) { Text("Open anyway") }
+            },
+            dismissButton = { TextButton(onClick = { confirmBrowser = false }) { Text("Cancel") } },
+        )
+    }
+
     if (linkDialog) PasteLinkDialog(onDismiss = { linkDialog = false }) { openLoginLink(it) }
 }
 
@@ -435,6 +455,21 @@ private const val FORM_REPORT_JS = """
     if (tag === 'select') bits.push('options: ' + Array.prototype.slice.call(e.options, 0, 8).map(function(o){ return t(o.text); }).join(' | '));
     out.push(bits.join(' '));
   }
+  // What's layered over the page (pop-ups, dim layers) and where it sits.
+  out.push('--- layers ---');
+  out.push('viewport ' + innerWidth + 'x' + innerHeight + ' scrollY=' + Math.round(scrollY) + ' bodyOverflow=' + getComputedStyle(document.body).overflow);
+  var all = document.querySelectorAll('body *'), n = 0;
+  for (var j = 0; j < all.length && n < 40; j++) {
+    var el = all[j], cs = getComputedStyle(el);
+    if (cs.position !== 'fixed' && cs.position !== 'sticky' && !(cs.position === 'absolute' && +cs.zIndex > 10) && el.tagName !== 'DIALOG') continue;
+    var r = el.getBoundingClientRect(); if (r.width < 40 || r.height < 40) continue;
+    n++;
+    out.push(el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + ' cls=' + t(String(el.className)).slice(0, 40) +
+      ' pos=' + cs.position + ' z=' + cs.zIndex + ' rect=' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) +
+      ' vis=' + cs.visibility + ' op=' + cs.opacity + ' disp=' + cs.display + ' tf=' + t(cs.transform).slice(0, 30) + ' "' + t(el.innerText).slice(0, 40) + '"');
+  }
+  var mid = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  out.push('center element: ' + (mid ? mid.tagName.toLowerCase() + ' cls=' + t(String(mid.className)).slice(0, 50) : 'none'));
   return out.join('\n');
 })();
 """
