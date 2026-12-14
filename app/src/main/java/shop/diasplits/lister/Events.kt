@@ -106,6 +106,7 @@ data class DayTotal(val day: String, val dayStart: Long, val cashCents: Long, va
 /** Shows, their expenses, and every checkout sale. Saved on the phone. */
 class EventStore private constructor(ctx: Context) {
     private val dir = ctx.filesDir
+    private val appCtx = ctx.applicationContext
     private val eventsFile = File(dir, "events.json")
     private val salesFile = File(dir, "sales.json")
     private val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -197,6 +198,17 @@ class EventStore private constructor(ctx: Context) {
         ctx.startActivity(Intent.createChooser(i, "Export sales report").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    /** What you paid for the items sold (only items with a cost filled in). Returns cents and how many units had a cost. */
+    fun goodsCost(sales: List<SaleRecord>): Pair<Long, Int> {
+        val items = Store.get(appCtx).items.value.associateBy { it.id }
+        var cents = 0L; var known = 0
+        for (l in sales.flatMap { it.lines }) {
+            val c = l.itemId?.let { items[it]?.costCents } ?: continue
+            cents += c * l.qty; known += l.qty
+        }
+        return cents to known
+    }
+
     fun csv(e: ShowEvent): String {
         val sales = salesFor(e.id)
         val days = dailyTotals(e.id)
@@ -212,6 +224,11 @@ class EventStore private constructor(ctx: Context) {
         row("SUMMARY"); row("Cash sales", m(cash)); row("Card sales", m(card)); row("Total sales", m(cash + card))
         row("Sales tax collected", m(tax)); row("Items sold", sales.sumOf { it.itemCount }); row("Expenses", m(exp))
         row("Profit (sales - expenses)", m(cash + card - exp))
+        val (cogs, known) = goodsCost(sales)
+        if (known > 0) {
+            row("What you paid for items sold", m(cogs), "($known of ${sales.sumOf { it.itemCount }} items had a cost)")
+            row("Profit after item costs", m(cash + card - exp - cogs))
+        }
         row()
         row("SALES BY DAY"); row("Day", "Cash", "Card", "Total", "Sales", "Items")
         days.forEach { row(it.day, m(it.cashCents), m(it.cardCents), m(it.totalCents), it.sales, it.items) }

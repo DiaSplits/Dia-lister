@@ -51,6 +51,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Surface
+import shop.diasplits.lister.K
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -116,6 +118,8 @@ fun EditScreen(
     var qty by remember { mutableStateOf(base.quantity.toString()) }
     var qtyEdited by remember { mutableStateOf(false) }
     var tagName by remember { mutableStateOf(base.tagName) }
+    var cost by remember { mutableStateOf(base.cost) }
+    var box by remember { mutableStateOf(base.box) }
     var condition by remember { mutableStateOf(base.condition) }
     var brand by remember { mutableStateOf(base.brand) }
     var category by remember { mutableStateOf(base.category) }
@@ -153,6 +157,7 @@ fun EditScreen(
             photos = photos, title = title.trim(), description = desc.trim(), price = price.trim(),
             condition = condition, brand = brand.trim(), category = category, searchQuery = query.trim(),
             aiTitle = aiTitle, aiDescription = aiDesc, quantity = q, tagName = tagName.trim(),
+            cost = cost.trim(), box = box,
         )
     }
 
@@ -211,13 +216,24 @@ fun EditScreen(
             if (p != null) photos = photos + p
         }
     }
-    fun openCamera() {
-        val dir = File(ctx.cacheDir, "camera").apply { mkdirs() }
-        val f = File(dir, "shot_${System.currentTimeMillis()}.jpg")
-        val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-        camUri = u
-        camera.launch(u)
-    }
+    var showCam by remember { mutableStateOf(false) }
+    fun openCamera() { showCam = true }
+    if (showCam) MultiCameraDialog(
+        onDone = { files ->
+            showCam = false
+            scope.launch {
+                busy = "Adding ${files.size} photo${if (files.size == 1) "" else "s"}…"
+                val added = withContext(Dispatchers.IO) {
+                    files.mapNotNull { f ->
+                        Images.importUri(ctx, Uri.fromFile(f))?.also { Images.saveToGallery(ctx, it); f.delete() }
+                    }
+                }
+                photos = photos + added
+                busy = null
+            }
+        },
+        onCancel = { showCam = false },
+    )
 
     // ---- AI + pricing ----
     fun runPricing(q: String) {
@@ -303,6 +319,39 @@ fun EditScreen(
                             store.update(itemId) { cur -> relist.fold(cur) { acc, p -> acc.withListing(p, PlatformListing()) } }
                             relist.forEach { toggles[it] = false }
                         }) { Text("Don't relist (just keep it on my other sites)") }
+                    }
+                }
+            }
+            val staleDays = remember { store.str(K.STALE_DAYS).toIntOrNull() ?: 30 }
+            if (saved != null && !saved.sold && staleDays > 0 && saved.ageDays >= staleDays && price.toDoubleOrNull() != null) {
+                Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFE4EE), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("🕰️ Up for ${saved.ageDays} days", fontWeight = FontWeight.Bold, color = Color(0xFFA8235A))
+                        Text(
+                            "A small price drop or bringing it to your next show can get it moving." +
+                                (saved.costCents?.let { " You paid $${"%.2f".format(it / 100.0)}." } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(10, 20).forEach { pct ->
+                                val now = price.toDoubleOrNull() ?: 0.0
+                                val next = Math.floor(now * (100 - pct) / 100.0)
+                                OutlinedButton(onClick = {
+                                    price = "%.0f".format(next)
+                                    val it2 = save()
+                                    scope.launch {
+                                        val wix = it2.listing(Platform.WIX)
+                                        val msg = withContext(Dispatchers.IO) {
+                                            val okWix = if (wix.state == ListingState.LISTED && wix.listingId.isNotBlank() && shop.diasplits.lister.Wix.configured(store))
+                                                runCatching { shop.diasplits.lister.Wix.setPrice(store, wix.listingId, next) }.isSuccess else null
+                                            if (shop.diasplits.lister.StripeSync.configured(store)) runCatching { shop.diasplits.lister.StripeSync.syncItem(store, it2) }
+                                            when (okWix) { true -> "Website price updated. "; false -> "Couldn't update the website price. "; null -> "" }
+                                        }
+                                        info = msg + "Change it on Mercari/Depop/Vinted too (Find listing below)."
+                                    }
+                                }, modifier = Modifier.weight(1f)) { Text("−$pct% → $${"%.0f".format(next)}") }
+                            }
+                        }
                     }
                 }
             }
@@ -409,6 +458,30 @@ fun EditScreen(
                 )
                 if (item.soldCount > 0) {
                     Text("${item.soldCount} sold so far", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            // What you paid (optional) — used for real profit in show reports.
+            OutlinedTextField(
+                value = cost, onValueChange = { v -> cost = v.filter { it.isDigit() || it == '.' } },
+                label = { Text("What I paid $ (optional)") },
+                supportingText = {
+                    val p = price.toDoubleOrNull(); val c = cost.toDoubleOrNull()
+                    Text(if (p != null && c != null) "Profit if it sells at this price: $${"%.2f".format(p - c)}" else "Leave blank if you're not sure.")
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            // Shipping box
+            val boxes = remember { shop.diasplits.lister.Shipping.boxes(store) }
+            val suggested = remember(title, category, tagName) { shop.diasplits.lister.Shipping.suggestBox(store, current().copy(box = "")) }
+            Text("Ships in" + if (box.isBlank()) " (suggested: $suggested)" else "", style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                boxes.forEach { b ->
+                    FilterChip(
+                        selected = box == b || (box.isBlank() && b == suggested),
+                        onClick = { box = if (box == b) "" else b },
+                        label = { Text(b) },
+                    )
                 }
             }
             if (!item.sold && (qty.toIntOrNull() ?: 1) > 1) {

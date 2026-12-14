@@ -12,8 +12,8 @@ android {
         applicationId = "shop.diasplits.lister"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "0.48"
+        versionCode = 48
+        versionName = "0.49"
     }
 
     // A fixed personal key, so each new build installs over the old one and keeps your data.
@@ -64,6 +64,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")

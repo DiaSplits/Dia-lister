@@ -102,7 +102,13 @@ object Discord {
     /** Posts text, split into Discord-sized pieces. */
     fun post(s: Store, channelId: String, text: String) {
         chunks(text).forEach { part ->
-            send(s, req(s, "/channels/$channelId/messages"), "POST", json(JSONObject().put("content", part)))
+            try {
+                send(s, req(s, "/channels/$channelId/messages"), "POST", json(JSONObject().put("content", part)))
+            } catch (e: java.io.IOException) {
+                // No internet (e.g. at a con): send it later.
+                val c = Offline.app ?: throw e
+                Offline.queueDiscord(c, channelId, part)
+            }
         }
     }
 

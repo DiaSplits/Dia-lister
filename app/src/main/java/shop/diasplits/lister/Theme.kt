@@ -8,6 +8,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -94,33 +96,44 @@ private val DiaLight = lightColorScheme(
     error = Color(0xFFB3261E),
 )
 
-private val DiaDark = darkColorScheme(
-    primary = Color(0xFFFF9DB8),
-    onPrimary = Color(0xFF5E0B22),
-    primaryContainer = Color(0xFF8C2A4A),
-    onPrimaryContainer = Color(0xFFFFE3EA),
-    secondary = Color(0xFFF6B3BC),
-    onSecondary = Color(0xFF4B1520),
-    secondaryContainer = Color(0xFF5C2A36),
-    onSecondaryContainer = Color(0xFFFFE6EA),
-    tertiary = Color(0xFFFF6F86),
-    background = Color(0xFF1E1517),
-    onBackground = Color(0xFFF7E4E2),
-    surface = Color(0xFF1E1517),
-    onSurface = Color(0xFFF7E4E2),
-    surfaceVariant = Color(0xFF3E2C30),
-    onSurfaceVariant = Color(0xFFE0C4C8),
-    surfaceContainerHigh = Color(0xFF2B1F22),
-    surfaceContainerHighest = Color(0xFF2B1F22),
-    outline = Color(0xFFFF9DB8),
-    outlineVariant = Color(0xFF4F3A3F),
+/** Night mode: plum and rose instead of blush. */
+private val DiaNight = darkColorScheme(
+    primary = Color(0xFFF48FB1),
+    onPrimary = Color(0xFF3A0A1F),
+    primaryContainer = Color(0xFF6B2A4A),
+    onPrimaryContainer = Color(0xFFFFD9E6),
+    secondary = Color(0xFFF7A8C0),
+    onSecondary = Color(0xFF3A0A1F),
+    secondaryContainer = Color(0xFF5A2540),
+    onSecondaryContainer = Color(0xFFFFE3EC),
+    tertiary = Color(0xFFFFE38A),
+    tertiaryContainer = Color(0xFF5A2540),
+    onTertiaryContainer = Color(0xFFFFE3EC),
+    background = Color(0xFF241019),
+    onBackground = Color(0xFFFBE3EB),
+    surface = Color(0xFF2E1622),
+    onSurface = Color(0xFFFBE3EB),
+    surfaceVariant = Color(0xFF4A2638),
+    onSurfaceVariant = Color(0xFFE5C1CF),
+    surfaceContainerLowest = Color(0xFF241019),
+    surfaceContainerLow = Color(0xFF2E1622),
+    surfaceContainer = Color(0xFF381B2B),
+    surfaceContainerHigh = Color(0xFF3F2031),
+    surfaceContainerHighest = Color(0xFF452338),
+    outline = Color(0xFFC77A99),
+    outlineVariant = Color(0xFF5E3449),
+    error = Color(0xFFFFB4AB),
 )
+
+/** Look settings the whole app reacts to. */
+object DiaLook {
+    var night by androidx.compose.runtime.mutableStateOf(false)
+}
 
 @Composable
 fun DiaTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        // Always the pink look; the wallpapers are made for it.
-        colorScheme = DiaLight,
+        colorScheme = if (DiaLook.night) DiaNight else DiaLight,
         typography = DiaType,
         shapes = DiaShapes,
         content = content,

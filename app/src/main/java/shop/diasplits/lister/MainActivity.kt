@@ -46,8 +46,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Updater.cleanup(this) // delete the downloaded update file once it's installed
+        Offline.watch(this)
+        DiaLook.night = Store.get(this).bool(K.NIGHT_MODE, false)
         handle(intent)
-        setContent { DiaTheme { AppRoot(deepLink) } }
+        setContent {
+            DiaTheme {
+                androidx.compose.foundation.layout.Box {
+                    AppRoot(deepLink)
+                    shop.diasplits.lister.ui.CelebrationOverlay()
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

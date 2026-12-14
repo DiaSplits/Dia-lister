@@ -99,6 +99,25 @@ object Wix {
         )
     }
 
+    /** Changes the product's price on the website. */
+    fun setPrice(s: Store, pid: String, price: Double) {
+        try {
+            send(req(s, "/stores/v1/products/$pid"), "PATCH", JSONObject().put("product", JSONObject().put("priceData", JSONObject().put("price", price))))
+        } catch (e: Exception) {
+            val p = getV3(s, pid)
+            val vs = p.optJSONObject("variantsInfo")?.optJSONArray("variants") ?: JSONArray()
+            val out = JSONArray()
+            for (i in 0 until vs.length()) out.put(
+                JSONObject().put("id", vs.getJSONObject(i).optString("id"))
+                    .put("price", JSONObject().put("actualPrice", JSONObject().put("amount", "%.2f".format(java.util.Locale.US, price)))),
+            )
+            send(
+                req(s, "/stores/v3/products/$pid"), "PATCH",
+                JSONObject().put("product", JSONObject().put("revision", p.optString("revision")).put("variantsInfo", JSONObject().put("variants", out))),
+            )
+        }
+    }
+
     /** Hides the product and sets stock to 0. */
     fun delist(s: Store, pid: String) {
         runCatching { setQuantity(s, pid, 0) }

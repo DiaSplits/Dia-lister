@@ -97,6 +97,8 @@ object SyncEngine {
     private suspend fun runInner(ctx: Context): String {
         val store = Store.get(ctx)
         val log = mutableListOf<String>()
+        catchUpOffline(ctx, log)
+        withContext(Dispatchers.IO) { runCatching { Offline.flushDiscord(ctx) } }
         val active = store.items.value.filter { !it.sold }
         val events = mutableListOf<SaleEvent>()
         val now = System.currentTimeMillis()
@@ -166,9 +168,13 @@ object SyncEngine {
 
         // Remind once a day about anything that still needs relisting.
         remindRelists(ctx)
+        runCatching { Shipping.remind(ctx) }
+        runCatching { nudgeStale(ctx) }
 
         // Discord: recaps for finished days, reports for finished shows.
         withContext(Dispatchers.IO) { runCatching { DiscordFeed.automatic(ctx) } }
+        withContext(Dispatchers.IO) { runCatching { Backup.automatic(ctx) } }
+        DiaWidget.refresh(ctx)
 
         val units = events.sumOf { it.units }
         val summary = when {
@@ -187,6 +193,24 @@ object SyncEngine {
      * If stock is left, everything else stays up and the website's stock count is updated.
      * If that was the last one, the item comes down everywhere else.
      */
+    /** Once a week: point out listings that have been up a long time without selling. */
+    private fun nudgeStale(ctx: Context) {
+        val store = Store.get(ctx)
+        val days = store.str(K.STALE_DAYS).toIntOrNull() ?: 30
+        if (days <= 0) return
+        val now = System.currentTimeMillis()
+        if (now - store.long(K.STALE_NUDGED, 0L) < 7L * 24 * 3600_000) return
+        val old = store.items.value.filter { !it.sold && it.ageDays >= days }
+        store.setLong(K.STALE_NUDGED, now)
+        if (old.isEmpty()) return
+        Notifier.notify(
+            ctx, "stale".hashCode(),
+            "🕰️ ${old.size} listing${if (old.size == 1) "" else "s"} up $days+ days",
+            "Try a small price drop, a fresh relist, or bring ${if (old.size == 1) "it" else "them"} to your next show. Open DiaLister → Old.",
+            null, old.singleOrNull()?.id,
+        )
+    }
+
     private fun remindRelists(ctx: Context) {
         val store = Store.get(ctx)
         val waiting = store.items.value.filter { it.needsRelist.isNotEmpty() }
@@ -246,12 +270,19 @@ object SyncEngine {
 
             var shopNote = ""
             val wix = item.listing(Platform.WIX)
-            if (wix.state == ListingState.LISTED && wix.listingId.isNotBlank() && Wix.configured(store)) {
+            if (!Offline.online(ctx)) {
+                Offline.add(ctx, id, "stock", soldOn)
+                shopNote = " Website stock will update when you're back online."
+            } else if (wix.state == ListingState.LISTED && wix.listingId.isNotBlank() && Wix.configured(store)) {
                 val ok = runCatching { withContext(Dispatchers.IO) { Wix.setQuantity(store, wix.listingId, remaining) } }.isSuccess
                 shopNote = if (ok) " Website stock set to $remaining." else " Couldn't update website stock."
             }
 
-            if (soldOn != null) DiscordFeed.onlineSale(ctx, item, soldOn, units)
+            if (soldOn != null) {
+                DiscordFeed.onlineSale(ctx, item, soldOn, units); Shipping.add(ctx, item, soldOn, units)
+                shop.diasplits.lister.ui.Celebrate.fire(ctx, "Sold on ${soldOn.label}! ✿")
+            }
+            DiaWidget.refresh(ctx)
             val title = if (soldOn != null && soldOn.isMarketplace) "Relist on ${soldOn.label}: ${item.title.take(40)}"
                 else "Sold $units $where: ${item.title.take(40)}"
             val text = buildString {
@@ -273,6 +304,25 @@ object SyncEngine {
             next
         } ?: return ""
 
+        if (soldOn != null) {
+            Shipping.add(ctx, item, soldOn, units)
+            shop.diasplits.lister.ui.Celebrate.fire(ctx, "Sold on ${soldOn.label}! ✿")
+        }
+        DiaWidget.refresh(ctx)
+        if (!Offline.online(ctx)) {
+            Offline.add(ctx, id, "sold", soldOn)
+            val t = "Sold $where (saved offline): ${item.title.take(40)}"
+            Notifier.notify(ctx, id.hashCode(), t, "It'll come off your other sites as soon as you're back online.", null, id)
+            return t
+        }
+        return takeDown(ctx, item, soldOn, where)
+    }
+
+    /** Last one sold: hide it from the POS and take it down everywhere else. */
+    private suspend fun takeDown(ctx: Context, start: Item, soldOn: Platform?, where: String): String {
+        val store = Store.get(ctx)
+        val id = start.id
+        var item = start
         // Hide it in the Stripe catalog so it doesn't show in the in-person POS.
         if (StripeSync.configured(store)) withContext(Dispatchers.IO) { runCatching { StripeSync.deactivate(store, item) } }
 
@@ -308,6 +358,31 @@ object SyncEngine {
         Notifier.notify(ctx, id.hashCode(), title, text, manual.firstOrNull()?.second?.url, id)
         DiscordFeed.soldOut(ctx, item, where, removed, manual.map { it.first })
         return "$title — $text"
+    }
+
+    /** Sales made without internet: finish the website/marketplace updates now. */
+    private suspend fun catchUpOffline(ctx: Context, log: MutableList<String>) {
+        val jobs = Offline.take(ctx)
+        if (jobs.isEmpty()) return
+        val store = Store.get(ctx)
+        val failed = mutableListOf<org.json.JSONObject>()
+        for (j in jobs) {
+            val item = store.get(j.getString("id")) ?: continue
+            val on = j.optString("on").takeIf { it.isNotBlank() }?.let { n -> Platform.values().firstOrNull { it.name == n } }
+            try {
+                when (j.getString("kind")) {
+                    "sold" -> if (item.sold) log += takeDown(ctx, item, on, on?.label ?: "in person")
+                    "stock" -> {
+                        val wix = item.listing(Platform.WIX)
+                        if (wix.state == ListingState.LISTED && wix.listingId.isNotBlank() && Wix.configured(store)) {
+                            withContext(Dispatchers.IO) { Wix.setQuantity(store, wix.listingId, item.quantity) }
+                        }
+                    }
+                }
+            } catch (e: Exception) { failed += j }
+        }
+        Offline.putBack(ctx, failed)
+        if (jobs.size > failed.size) log += "Caught up on ${jobs.size - failed.size} offline sale(s)."
     }
 }
 

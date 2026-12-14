@@ -133,6 +133,8 @@ object DiscordFeed {
         t.append("📊 **Show report: ${e.name}**").append(if (e.location.isNotBlank()) " · ${e.location}" else "").append("\n")
         es.dailyTotals(e.id).forEach { d -> t.append("• ${d.day}: ${money(d.totalCents)} (cash ${money(d.cashCents)}, card ${money(d.cardCents)})\n") }
         t.append("\n💰 Sales **${money(cash + card)}** · Costs **${money(costs)}** · Profit **${money(cash + card - costs)}**\n")
+        val (cogs, known) = es.goodsCost(sales)
+        if (known > 0) t.append("🧾 Paid for items sold ${money(cogs)} ($known of ${sales.sumOf { it.itemCount }} had a cost) · **Real profit ${money(cash + card - costs - cogs)}**\n")
         if (e.expenses.isNotEmpty()) {
             t.append("Costs: " + e.expenses.groupBy { it.category }.map { (c, l) -> "$c ${money(l.sumOf { it.amountCents })}" }.joinToString(" · ") + "\n")
         }

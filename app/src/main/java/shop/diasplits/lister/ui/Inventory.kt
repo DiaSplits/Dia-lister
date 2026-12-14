@@ -1,6 +1,7 @@
 package shop.diasplits.lister.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.LaunchedEffect
@@ -107,6 +108,9 @@ fun InventoryScreen(
     val soldUnits = allItems.sumOf { it.soldCount }
     val needsAction = allItems.count { i -> i.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR } }
     val toRelist = allItems.count { it.needsRelist.isNotEmpty() }
+    val staleDays = remember { store.str(K.STALE_DAYS).toIntOrNull() ?: 30 }
+    val oldCount = allItems.count { !it.sold && staleDays > 0 && it.ageDays >= staleDays }
+    val shipTasks by remember { shop.diasplits.lister.Shipping.load(store); shop.diasplits.lister.Shipping.tasks }.collectAsState()
 
     fun refresh() {
         if (syncing) return
@@ -142,6 +146,7 @@ fun InventoryScreen(
                 1 -> item.sold
                 2 -> item.platforms.values.any { it.state == ListingState.NEEDS_DELIST || it.state == ListingState.ERROR }
                 3 -> item.needsRelist.isNotEmpty()
+                4 -> !item.sold && staleDays > 0 && item.ageDays >= staleDays
                 else -> true
             }
         }
@@ -209,7 +214,7 @@ fun InventoryScreen(
                         Modifier.paint(
                             painterResource(R.drawable.bg_clouds), sizeToIntrinsics = false,
                             alignment = Alignment.BottomCenter, contentScale = ContentScale.Crop,
-                        ).padding(20.dp),
+                        ).background(if (shop.diasplits.lister.DiaLook.night) Color(0xC0241019) else Color.Transparent).padding(20.dp),
                     ) {
                         Text("Live right now", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                         Text("$live", style = MaterialTheme.typography.displayMedium)
@@ -231,6 +236,41 @@ fun InventoryScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 12.dp),
                             )
+                        }
+                    }
+                }
+            }
+
+            // To ship
+            val openShips = shipTasks.filter { !it.shipped }
+            if (openShips.isNotEmpty()) item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth().doodleCard(variant = 3, seed = 41),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("📦 To ship (${openShips.size})", style = MaterialTheme.typography.titleMedium)
+                        openShips.sortedBy { it.shipBy }.forEach { t ->
+                            val hoursLeft = ((t.shipBy - System.currentTimeMillis()) / 3_600_000L)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text((if (t.units > 1) "${t.units}× " else "") + t.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${t.platform} · ${t.box.ifBlank { "pick a box" }} · " +
+                                            when { hoursLeft < 0 -> "overdue!"; hoursLeft < 24 -> "ship today"; else -> "ship by ${shop.diasplits.lister.EventStore.dayLabel(t.shipBy)}" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (hoursLeft < 24) Color(0xFFB8243F) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Pill(if (t.packed) "Packed ✓" else "Packed", t.packed) {
+                                    shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(packed = !it.packed) }
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Pill("Shipped", false) {
+                                    shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(shipped = true) }
+                                }
+                            }
                         }
                     }
                 }
@@ -278,8 +318,9 @@ fun InventoryScreen(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf("Active", "Sold", "Needs action ($needsAction)", "Relist ($toRelist)", "All").forEachIndexed { i, l ->
-                        if (i != 3 || toRelist > 0 || filter == 3) Pill(l, filter == i) { filter = i }
+                    listOf("Active", "Sold", "Needs action ($needsAction)", "Relist ($toRelist)", "Old ($oldCount)", "All").forEachIndexed { i, l ->
+                        val show = when (i) { 3 -> toRelist > 0; 4 -> oldCount > 0; else -> true }
+                        if (show || filter == i) Pill(l, filter == i) { filter = i }
                     }
                 }
             }
@@ -287,7 +328,7 @@ fun InventoryScreen(
             if (shown.isEmpty()) {
                 item {
                     if (allItems.isEmpty()) CuteEmpty("Your shelf is empty", "Tap New listing to snap your first item. The AI writes the listing for you.")
-                    else CuteEmpty("Nothing here", when (filter) { 1 -> "No sales yet. They're coming!"; 2 -> "All caught up, nothing needs you."; 3 -> "Nothing to relist."; else -> "Nothing to show." })
+                    else CuteEmpty("Nothing here", when (filter) { 1 -> "No sales yet. They're coming!"; 2 -> "All caught up, nothing needs you."; 3 -> "Nothing to relist."; 4 -> "Nothing's getting old."; else -> "Nothing to show." })
                 }
             } else {
                 itemsIndexed(shown, key = { _, it -> it.id }) { i, item -> ItemCard(item, look = i % 4) { onOpen(item.id) } }
@@ -313,7 +354,9 @@ private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
-        color = Color.White.copy(alpha = 0.9f), shape = RoundedCornerShape(18.dp), modifier = modifier,
+        color = if (shop.diasplits.lister.DiaLook.night) Color(0xE6452338) else Color.White.copy(alpha = 0.9f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(18.dp), modifier = modifier,
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(label, style = MaterialTheme.typography.bodySmall)
@@ -394,18 +437,21 @@ fun ItemCard(item: Item, look: Int = 0, onClick: () -> Unit) {
 
 @Composable
 fun StatusPill(p: Platform, l: PlatformListing, relist: Boolean = false) {
-    val (bg, fg) = if (relist) Color(0xFFFFF4C2) to Color(0xFF713F12) else when (l.state) {
-        ListingState.LISTED -> Color(0xFFD7F2DF) to Color(0xFF14532D)
-        ListingState.SOLD -> Color(0xFFFFD9E0) to Color(0xFF9F1239)
-        ListingState.NEEDS_DELIST, ListingState.ERROR -> Color(0xFFFFE0C2) to Color(0xFF9A3412)
-        ListingState.POSTING -> Color(0xFFFFF4C2) to Color(0xFF713F12)
-        else -> Color(0xFFF5EBED) to Color(0xFF6E4A51)
+    // Pink = live, white = sold/removed, yellow = needs you.
+    val pink = Color(0xFFFFD3E2) to Color(0xFF9C1F55)
+    val white = Color.White to Color(0xFF9C1F55)
+    val yellow = Color(0xFFFFF0B3) to Color(0xFF7A4B00)
+    val (bg, fg) = if (relist) yellow else when (l.state) {
+        ListingState.LISTED -> pink
+        ListingState.NEEDS_DELIST, ListingState.ERROR, ListingState.POSTING -> yellow
+        else -> white
     }
     Text(
-        "${p.short}: ${if (relist) "🔁 Relist" else l.state.label}",
+        "${p.short}: ${if (relist) "🔁 Relist" else if (l.state == ListingState.LISTED) "Live ✿" else l.state.label}",
         fontSize = 12.sp,
         fontWeight = FontWeight.Bold,
         color = fg,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 10.dp, vertical = 3.dp),
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(bg)
+            .border(1.2.dp, fg.copy(alpha = 0.45f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 3.dp),
     )
 }

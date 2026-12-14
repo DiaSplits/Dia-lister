@@ -75,8 +75,15 @@ data class Item(
     val soldCount: Int = 0,
     /** Short name for price tags, focused on the character. */
     val tagName: String = "",
+    /** What you paid for it (optional, blank if you don't know). */
+    val cost: String = "",
+    /** Box you ship it in, e.g. "10x6x6" (optional; blank = suggest one). */
+    val box: String = "",
 ) {
     fun listing(p: Platform): PlatformListing = platforms[p] ?: PlatformListing()
+
+    val costCents: Long? get() = cost.trim().removePrefix("$").toDoubleOrNull()?.let { Math.round(it * 100) }
+    val ageDays: Int get() = ((System.currentTimeMillis() - createdAt) / 86_400_000L).toInt()
 
     /** Marketplaces where one sold but there's stock left, so it should be posted again. */
     val needsRelist: List<Platform>
@@ -108,6 +115,8 @@ data class Item(
         o.put("quantity", quantity)
         o.put("soldCount", soldCount)
         o.put("tagName", tagName)
+        o.put("cost", cost)
+        o.put("box", box)
         return o
     }
 
@@ -146,6 +155,8 @@ data class Item(
                 quantity = o.optInt("quantity", if (o.optBoolean("sold")) 0 else 1),
                 soldCount = o.optInt("soldCount", if (o.optBoolean("sold")) 1 else 0),
                 tagName = o.optString("tagName"),
+                cost = o.optString("cost"),
+                box = o.optString("box"),
             )
         }
     }

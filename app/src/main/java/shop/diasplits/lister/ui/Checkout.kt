@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -178,6 +179,8 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
         }
         cart.clear()
         paidMsg = "✓ $label ${money(sub + t)} · ${sold.sumOf { it.qty }} item(s) updated everywhere"
+        Celebrate.fire(ctx, "Sold! ✿ ${money(sub + t)}")
+        shop.diasplits.lister.DiaWidget.refresh(ctx)
     }
 
     fun charge() {
@@ -238,7 +241,29 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
             )
         },
     ) { pad ->
+        var online by remember { mutableStateOf(shop.diasplits.lister.Offline.online(ctx)) }
+        var offlineCard by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            while (true) { online = shop.diasplits.lister.Offline.online(ctx); kotlinx.coroutines.delay(3000) }
+        }
+        if (offlineCard) AlertDialog(
+            onDismissRequest = { offlineCard = false },
+            title = { Text("No internet right now") },
+            text = { Text("The card reader needs internet to take a card. You can take cash (it's saved and syncs later), or try the card again once the signal comes back.") },
+            confirmButton = { TextButton(onClick = { offlineCard = false; charge() }) { Text("Try card anyway") } },
+            dismissButton = { TextButton(onClick = { offlineCard = false; cashDialog = true }) { Text("Take cash") } },
+        )
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
+            if (!online) Surface(
+                color = Color(0xFFFFF4C2), shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) {
+                Text(
+                    "📶 Offline — cash sales are saved and will update your sites when you're back online.",
+                    color = Color(0xFF713F12), style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
             // Big scan button
             Button(
                 onClick = { scan() }, enabled = !charging,
@@ -307,7 +332,7 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
             // Totals + pay
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(26.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp).fillMaxWidth().doodleCard(variant = 2, corner = 26.dp, seed = 31),
             ) {
                 Column(Modifier.padding(16.dp)) {
                     if (tax > 0) {
@@ -324,7 +349,7 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
                         OutlinedButton(onClick = { cancelRequested = true }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text("Cancel payment") }
                     } else {
                         Button(
-                            onClick = { charge() },
+                            onClick = { if (!online) offlineCard = true else charge() },
                             enabled = cart.isNotEmpty() && readerId != null,
                             modifier = Modifier.fillMaxWidth().height(58.dp).padding(top = 8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),

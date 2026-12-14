@@ -23,7 +23,7 @@ import kotlin.math.sqrt
 
 /** Hand-drawn kawaii doodle look: wobbly sketched outline, stitched inner line, little stickers. */
 object DoodleInk {
-    val line = Color(0xFFA8235A)
+    val line: Color get() = if (shop.diasplits.lister.DiaLook.night) Color(0xFFF7A8C0) else Color(0xFFA8235A)
     val stitch = Color(0xFFEE7FA5)
     val heart = Color(0xFFF7A8C0)
     val star = Color(0xFFFFE38A)

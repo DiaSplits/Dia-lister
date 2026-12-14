@@ -215,7 +215,7 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
             }
             // Summary
             item {
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(28.dp), modifier = Modifier.padding(top = 4.dp).fillMaxWidth().doodleCard(variant = 0, corner = 28.dp, seed = 61)) {
                     Column(Modifier.padding(18.dp)) {
                         Text("Total sales", style = MaterialTheme.typography.titleMedium)
                         Text(money(cash + card), style = MaterialTheme.typography.displaySmall)
@@ -227,6 +227,15 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
                             Stat("Costs", money(exp), Modifier.weight(1f), light = true)
                             Stat("Profit", money(cash + card - exp), Modifier.weight(1f), light = true)
                         }
+                        val (cogs, known) = remember(sales) { es.goodsCost(sales) }
+                        if (known > 0) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Stat("Paid for items", money(cogs), Modifier.weight(1f), light = true)
+                            Stat("Real profit", money(cash + card - exp - cogs), Modifier.weight(1f), light = true)
+                        }
+                        if (known > 0 && known < sales.sumOf { it.itemCount }) Text(
+                            "Item costs known for $known of ${sales.sumOf { it.itemCount }} items sold.",
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
+                        )
                         Text(
                             "${sales.sumOf { it.itemCount }} items · ${sales.size} sales" +
                                 (sales.sumOf { it.taxCents }.takeIf { it > 0 }?.let { " · ${money(it)} tax collected" } ?: ""),

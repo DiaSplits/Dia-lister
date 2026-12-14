@@ -40,6 +40,7 @@ fun DiaBackdrop(kind: Backdrop, content: @Composable () -> Unit) {
             }
             Backdrop.PLAIN -> {}
         }
+        if (shop.diasplits.lister.DiaLook.night) Box(Modifier.fillMaxSize().background(Color(0xFF1E0B15).copy(alpha = if (kind == Backdrop.PLAIN) 1f else 0.74f)))
         content()
     }
 }
@@ -49,5 +50,5 @@ fun DiaBackdrop(kind: Backdrop, content: @Composable () -> Unit) {
 @Composable
 fun diaBarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(
     containerColor = Color.Transparent,
-    scrolledContainerColor = Color.White.copy(alpha = 0.92f),
+    scrolledContainerColor = if (shop.diasplits.lister.DiaLook.night) Color(0xF0241019) else Color.White.copy(alpha = 0.92f),
 )

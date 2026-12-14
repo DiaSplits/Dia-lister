@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.material3.AlertDialog
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -92,8 +93,20 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
         mutableStateMapOf<Platform, Boolean>().apply { Platform.values().forEach { put(it, store.defaultOn(it)) } }
     }
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var backupAuto by remember { mutableStateOf(store.bool(K.BACKUP_AUTO, true)) }
+    var backupMsg by remember { mutableStateOf<String?>(null) }
+    var restoreUris by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    val restorePick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) restoreUris = uris }
+    var boxesText by remember { mutableStateOf(store.str(K.BOXES).ifBlank { shop.diasplits.lister.Shipping.DEFAULT_BOXES }) }
+    var staleDays by remember { mutableStateOf(store.str(K.STALE_DAYS).ifBlank { "30" }) }
+    var night by remember { mutableStateOf(store.bool(K.NIGHT_MODE, false)) }
+    var celebrate by remember { mutableStateOf(store.bool(K.CELEBRATE, true)) }
 
     fun saveAll() {
+        store.setBool(K.BACKUP_AUTO, backupAuto)
+        store.setStr(K.BOXES, boxesText.trim())
+        store.setStr(K.STALE_DAYS, staleDays.filter { it.isDigit() }.ifBlank { "30" })
+        store.setBool(K.CELEBRATE, celebrate)
         store.setStr(K.GEMINI_KEY, gemini.trim())
         store.setStr(K.GEMINI_MODEL, model.trim().ifBlank { K.DEFAULT_MODEL })
         store.setStr(K.GEMINI_BACKUP_MODEL, backupModel.trim())
@@ -293,6 +306,75 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Connect & test") }
             dMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+
+            Section("Backups")
+            Text(
+                if (shop.diasplits.lister.Discord.configured(store))
+                    "Backs up your listings, photos, shows and sales to a #dialister-backups channel in your Discord. API keys are never included." +
+                        shop.diasplits.lister.Backup.lastBackup(store).takeIf { it > 0 }?.let { "\nLast backup: ${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(it))}" }.orEmpty()
+                else "Connect Discord above to turn on backups.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Toggle("Back up automatically every week", backupAuto) { backupAuto = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        saveAll(); backupMsg = "Backing up…"
+                        scope.launch {
+                            backupMsg = withContext(Dispatchers.IO) {
+                                runCatching { shop.diasplits.lister.Backup.run(ctx, full = false) }.getOrElse { "Backup failed: ${it.message}" }
+                            }
+                        }
+                    },
+                    enabled = shop.diasplits.lister.Discord.configured(store), modifier = Modifier.weight(1f),
+                ) { Text("Back up now") }
+                OutlinedButton(
+                    onClick = {
+                        saveAll(); backupMsg = "Backing up everything…"
+                        scope.launch {
+                            backupMsg = withContext(Dispatchers.IO) {
+                                runCatching { shop.diasplits.lister.Backup.run(ctx, full = true) }.getOrElse { "Backup failed: ${it.message}" }
+                            }
+                        }
+                    },
+                    enabled = shop.diasplits.lister.Discord.configured(store), modifier = Modifier.weight(1f),
+                ) { Text("Full backup") }
+            }
+            OutlinedButton(onClick = { restorePick.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Restore from backup files…")
+            }
+            backupMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            if (restoreUris.isNotEmpty()) AlertDialog(
+                onDismissRequest = { restoreUris = emptyList() },
+                title = { Text("Restore ${restoreUris.size} file(s)?") },
+                text = { Text("This replaces the listings, shows and sales on this phone with the ones in the backup, then restarts the app. You'll need to paste your API keys again afterwards.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val picked = restoreUris; restoreUris = emptyList(); backupMsg = "Restoring…"
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Backup.restore(ctx, picked) } }
+                            r.onSuccess { backupMsg = "$it Restarting…"; kotlinx.coroutines.delay(1500); shop.diasplits.lister.Backup.restartApp(ctx) }
+                                .onFailure { backupMsg = "Restore failed: ${it.message}" }
+                        }
+                    }) { Text("Restore") }
+                },
+                dismissButton = { TextButton(onClick = { restoreUris = emptyList() }) { Text("Cancel") } },
+            )
+
+            Section("Shipping")
+            OutlinedTextField(
+                boxesText, { boxesText = it }, label = { Text("Your box sizes (comma separated)") },
+                supportingText = { Text("Each listing suggests one of these. Change it on the listing if needed.") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                staleDays, { v -> staleDays = v.filter { it.isDigit() }.take(3) }, label = { Text("Nudge me about listings older than (days)") },
+                supportingText = { Text("0 turns the nudges off.") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+
+            Section("Look & feel")
+            Toggle("Night mode", night) { night = it; store.setBool(K.NIGHT_MODE, it); shop.diasplits.lister.DiaLook.night = it }
+            Toggle("Celebrate sales with hearts and sparkles", celebrate) { celebrate = it }
 
             Section("App updates")
             val ver = remember { shop.diasplits.lister.Updater.currentVersion(ctx) }
