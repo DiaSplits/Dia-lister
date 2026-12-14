@@ -130,8 +130,13 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
         webView?.evaluateJavascript(js, null)
     }
 
+    /** True when opened from an item whose listing link on this site isn't saved yet. */
+    val findingListing = screen.mode == WebMode.VIEW && p != null && p.isMarketplace && item != null &&
+        item.listing(p).url.isBlank()
+
     fun checkCapture(url: String) {
-        if (screen.mode != WebMode.POST || p == null || !p.isMarketplace || item == null) return
+        if (p == null || !p.isMarketplace || item == null) return
+        if (screen.mode != WebMode.POST && !findingListing) return
         val id = Marketplaces.parseListing(p, url) ?: return
         if (captured == id) return
         // When posting again after a sale, don't mistake the old sold listing for the new one.
@@ -162,6 +167,19 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                 actions = {
                     TextButton(onClick = {
                         if (screen.mode == WebMode.LOGIN && p != null) store.setBool(K.connected(p), true)
+                        // Posted but the new listing's page never opened here: still show it as live.
+                        if (screen.mode == WebMode.POST && captured == null && p != null && p.isMarketplace && item != null) {
+                            store.update(item.id) {
+                                val l = it.listing(p)
+                                if (l.state == ListingState.LISTED && l.url.isNotBlank()) it
+                                else it.withListing(
+                                    p, PlatformListing(
+                                        ListingState.LISTED,
+                                        message = "Live, but the app doesn't have the link yet — tap Find listing so it can watch for sales",
+                                    ),
+                                )
+                            }
+                        }
                         CookieManager.getInstance().flush()
                         onClose()
                     }) { Text(if (screen.mode == WebMode.POST) "Next" else "Done") }
@@ -207,7 +225,15 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                         }
                     }
                 }
-                WebMode.VIEW -> {}
+                WebMode.VIEW -> if (findingListing) Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(
+                            "Go to your listings and open this item. The app saves its link as soon as the listing page opens.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (captured != null) Text("✓ Listing link saved — you can go back", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
             }
             AndroidView(
                 modifier = Modifier.fillMaxSize(),

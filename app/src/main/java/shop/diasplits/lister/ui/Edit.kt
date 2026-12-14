@@ -446,6 +446,9 @@ fun EditScreen(
                         if (l.url.isNotBlank()) TextButton(onClick = { onOpenWeb(p, l.url, itemId) }) {
                             Text(if (l.state == ListingState.NEEDS_DELIST) "Open & remove" else "Open")
                         }
+                        if (p.isMarketplace && l.url.isBlank() && (l.state == ListingState.LISTED || (l.state == ListingState.NONE && toggles[p] == true && saved != null))) TextButton(onClick = {
+                            save(); onOpenWeb(p, p.home, itemId)
+                        }) { Text("Find listing") }
                         if (p.isMarketplace) TextButton(onClick = { pasteFor = p }) {
                             Text(if (l.url.isBlank()) "Paste listing link" else "Change link")
                         }
