@@ -18,15 +18,19 @@ data class ShipTask(
     val packed: Boolean = false,
     val shipped: Boolean = false,
     val reminded: Boolean = false,
+    /** Who it's going to, from the sale email — to match the printed label. */
+    val buyer: String = "",
+    val place: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().put("itemId", itemId).put("name", name).put("platform", platform)
         .put("soldAt", soldAt).put("shipBy", shipBy).put("box", box).put("units", units)
-        .put("packed", packed).put("shipped", shipped).put("reminded", reminded)
+        .put("packed", packed).put("shipped", shipped).put("reminded", reminded).put("buyer", buyer).put("place", place)
 
     companion object {
         fun fromJson(o: JSONObject) = ShipTask(
             o.optString("itemId"), o.optString("name"), o.optString("platform"), o.optLong("soldAt"), o.optLong("shipBy"),
             o.optString("box"), o.optInt("units", 1), o.optBoolean("packed"), o.optBoolean("shipped"), o.optBoolean("reminded"),
+            o.optString("buyer"), o.optString("place"),
         )
     }
 }

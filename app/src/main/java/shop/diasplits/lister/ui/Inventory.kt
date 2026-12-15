@@ -343,6 +343,11 @@ fun InventoryScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (hoursLeft < 24) Color(0xFFB8243F) else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                        if (t.buyer.isNotBlank() || t.place.isNotBlank()) Text(
+                                            "🏷️ " + listOf(t.buyer, t.place).filter { it.isNotBlank() }.joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
                                     Box {
                                         TextButton(onClick = { rowMenu = true }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("⋯") }
