@@ -57,6 +57,9 @@ object Gemini {
         return chain.firstOrNull { it.lowercase() !in gone } ?: chain.first()
     }
 
+    /** Forget today's "used up" marks (e.g. after a fix, or when you know a model still has requests left). */
+    fun clearUsedUp(store: Store) { store.setStr(K.GEMINI_USED_UP, ""); store.setLong(K.GEMINI_BACKUP_UNTIL, 0) }
+
     private fun markUsedUp(store: Store, model: String) {
         val gone = usedUp(store) + model.lowercase()
         store.setStr(K.GEMINI_USED_UP, gone.joinToString(","))
@@ -76,8 +79,11 @@ object Gemini {
     fun generate(store: Store, parts: JSONArray, json: Boolean, maxTokens: Int = 2048, search: Boolean = false): String {
         val key = store.str(K.GEMINI_KEY).trim()
         if (key.isBlank()) throw ApiException("Add your Gemini API key in Settings first.")
-        var model = currentModel(store)
-        val chain = modelChain(store)
+        // Web searches use the backup (Lite) models first: they have far bigger daily allowances.
+        val chain = modelChain(store).let { c -> if (search && c.size > 1) c.drop(1) + c.first() else c }
+        val skip = mutableSetOf<String>() // models skipped for this request only
+        fun available(m: String) = m.lowercase() !in usedUp(store) && m.lowercase() !in skip
+        var model = chain.firstOrNull { available(it) } ?: chain.first()
         val body = JSONObject().put(
             "contents",
             JSONArray().put(JSONObject().put("role", "user").put("parts", parts)),
@@ -115,7 +121,7 @@ object Gemini {
             } catch (e: java.io.IOException) {
                 // Took too long or the connection dropped: try the next model in the list for this request.
                 val i = chain.indexOfFirst { it.equals(model, true) }
-                val next = chain.drop(i + 1).firstOrNull { it.lowercase() !in usedUp(store) }
+                val next = chain.drop(i + 1).firstOrNull { available(it) }
                 if (next != null) { Log.w("DiaLister", "Gemini $model: ${e.message}; trying $next"); model = next; applyThinking(); req = build(); attempt = 0; continue }
                 throw ApiException(
                     if (e is java.net.SocketTimeoutException) "Gemini took too long to answer. Check your connection and try again."
@@ -134,11 +140,12 @@ object Gemini {
             }
             // A backup model that rejects the request (wrong name, unsupported setting, not available):
             // skip it for today and try the next one in the list.
-            if (code in listOf(400, 403, 404) && !model.equals(chain.first(), true)) {
+            if (code in listOf(400, 403, 404) && (search || !model.equals(chain.first(), true))) {
                 Log.w("DiaLister", "Gemini $model refused ($code): ${text.take(300)}")
                 lastRefusal = "$model: " + errorMessage(text)
-                markUsedUp(store, model)
-                val next = chain.firstOrNull { it.lowercase() !in usedUp(store) }
+                // A web search a model can't do shouldn't block that model for everything else.
+                if (search) skip += model.lowercase() else markUsedUp(store, model)
+                val next = chain.firstOrNull { available(it) }
                 if (next != null) { model = next; applyThinking(); req = build(); attempt = 0; continue }
             }
             if (code != 429) break
@@ -147,9 +154,10 @@ object Gemini {
                 ?: 15.0
             val daily = text.contains("PerDay", ignoreCase = true) || text.contains("per day", ignoreCase = true)
             // Daily limit used up: move to the next backup model until the limits reset (midnight Pacific).
+            // A per-minute limit only skips this model for this one request.
             if (daily || wait > 40 || attempt >= 2) {
-                markUsedUp(store, model)
-                val next = chain.firstOrNull { it.lowercase() !in usedUp(store) }
+                if (daily && !search) markUsedUp(store, model) else skip += model.lowercase()
+                val next = chain.firstOrNull { available(it) }
                 if (next != null) {
                     model = next
                     applyThinking()

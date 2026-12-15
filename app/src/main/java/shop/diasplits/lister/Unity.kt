@@ -214,8 +214,11 @@ object Unity {
         need.forEach { l -> groups.firstOrNull { g -> SupplyStore.sameRelease(g[0], l) }?.add(l) ?: groups.add(mutableListOf(l)) }
         val gap = usualGap(ss.lines.value)
         var found = 0
-        groups.chunked(6).forEachIndexed { ci, chunk ->
-            progress("Searching online for release months (${ci * 6 + 1}–${ci * 6 + chunk.size} of ${groups.size})…")
+        // Newest orders first (most likely still coming), 10 groups per search, spaced out to stay under per-minute limits.
+        groups.sortByDescending { g -> g.maxOf { it.orderDate } }
+        groups.chunked(10).forEachIndexed { ci, chunk ->
+            if (ci > 0) Thread.sleep(6_000)
+            progress("Searching online for release months (${ci * 10 + 1}–${ci * 10 + chunk.size} of ${groups.size})…")
             val list = chunk.mapIndexed { i, g ->
                 val l = g.first()
                 "$i. ${l.name.removeSuffix(" Pre Order")} | JAN/barcode ${l.sku}" +
@@ -233,7 +236,11 @@ object Unity {
             """.trimIndent()
             val out = runCatching {
                 Gemini.generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 1200, search = true)
-            }.getOrElse { return if (found > 0) "Found $found month(s) online, then stopped: ${it.message}" else "Online lookup failed: ${it.message}" }
+            }.getOrElse {
+                val limit = (it.message ?: "").contains("429")
+                val why = if (limit) "Gemini's limit for now was reached. Tap Find release months online again later to continue." else (it.message ?: "")
+                return if (found > 0) "Found $found month(s) online, then paused. $why" else "Online lookup paused. $why"
+            }
             chunk.flatten().forEach { tried += it.key }
             store.setStr("unity_web_tried", tried.toList().takeLast(800).joinToString(","))
             val arr = runCatching { JSONArray(out.substring(out.indexOf('['), out.lastIndexOf(']') + 1)) }.getOrNull() ?: return@forEachIndexed

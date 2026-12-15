@@ -222,6 +222,15 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                 item {
                     Text("Needs a month (${needGroups.size})", style = MaterialTheme.typography.titleMedium)
                     Text("UNiTY's page for these is gone. Set the month once per group; items from the same release are grouped together.", style = MaterialTheme.typography.bodySmall)
+                    val oldCount = needMonth.count { System.currentTimeMillis() - it.orderDate > 180L * 86_400_000 }
+                    if (oldCount > 0) OutlinedButton(
+                        onClick = {
+                            val cutoff = System.currentTimeMillis() - 180L * 86_400_000
+                            ss.updateAll { l -> if (l.status != "arrived" && l.month.isBlank() && l.orderDate in 1 until cutoff) l.copy(status = "arrived", arrivedQty = l.qty) else l }
+                            msg = "Marked $oldCount item(s) from orders over 6 months old as arrived."
+                        },
+                        enabled = busy == null, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    ) { Text("Already have these? Mark $oldCount from orders 6+ months old as arrived") }
                     OutlinedButton(
                         onClick = {
                             busy = "Searching online…"; msg = null
