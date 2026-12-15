@@ -21,6 +21,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -68,7 +69,10 @@ object SyncEngine {
     private val mutex = Mutex()
 
     /** Checks every platform for sales, then delists sold items everywhere else. */
-    suspend fun run(ctx: Context): String = mutex.withLock { runInner(ctx) }
+    /** [quick]: return as soon as sales are checked; reminders, Discord, backups and UNiTY finish in the background. */
+    suspend fun run(ctx: Context, quick: Boolean = false): String = mutex.withLock { runInner(ctx, quick) }
+
+    private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
     private class SaleEvent(val itemId: String, val platform: Platform?, val units: Int)
 
@@ -94,7 +98,7 @@ object SyncEngine {
         return hit
     }
 
-    private suspend fun runInner(ctx: Context): String {
+    private suspend fun runInner(ctx: Context, quick: Boolean = false): String {
         val store = Store.get(ctx)
         val log = mutableListOf<String>()
         catchUpOffline(ctx, log)
@@ -155,19 +159,49 @@ object SyncEngine {
             }
         }
 
-        // 2. Marketplace listings (reads each listing page). Each listing there is one unit.
+        // 2b. Mercari: read your sold lists once instead of opening every listing.
+        var mercariDone = false
+        val mercariActive = active.filter { it.listing(Platform.MERCARI).let { l -> l.state == ListingState.LISTED && (l.url.isNotBlank() || l.listingId.isNotBlank()) } }
+        if (mercariActive.isNotEmpty() && store.bool(K.connected(Platform.MERCARI), false)) {
+            val soldIds = runCatching { Marketplaces.mercariSoldIds(ctx) }.getOrNull()
+            if (soldIds != null) {
+                mercariDone = true
+                for (item in mercariActive) {
+                    val l = item.listing(Platform.MERCARI)
+                    val id = l.listingId.ifBlank { Marketplaces.parseListing(Platform.MERCARI, l.url).orEmpty() }
+                    if (id.isNotBlank() && id in soldIds) events += SaleEvent(item.id, Platform.MERCARI, 1)
+                }
+            }
+        }
+
+        // 2. Other marketplace listings, a few at a time. Each listing there is one unit (Depop: see below).
         var unknown = 0
-        for (item in active) {
-            for (p in listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED)) {
-                if (p == Platform.VINTED && vintedDone) continue
+        val jobs = active.flatMap { item ->
+            listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED).mapNotNull { p ->
+                if (p == Platform.VINTED && vintedDone) return@mapNotNull null
+                if (p == Platform.MERCARI && mercariDone) return@mapNotNull null
                 val l = item.listing(p)
-                if (l.state != ListingState.LISTED || (l.url.isBlank() && l.listingId.isBlank())) continue
-                val r = try { Marketplaces.checkSold(ctx, p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }
+                if (l.state != ListingState.LISTED || (l.url.isBlank() && l.listingId.isBlank())) null else Triple(item, p, l)
+            }
+        }
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val results = kotlinx.coroutines.coroutineScope {
+            jobs.map { (item, p, l) ->
+                kotlinx.coroutines.async {
+                    gate.acquire()
+                    try { Triple(item, p, try { Marketplaces.checkSold(ctx, p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }) }
+                    finally { gate.release() }
+                }
+            }.map { it.await() }
+        }
+        for ((item, p, r) in results) {
+            if (true) {
+                val l = item.listing(p)
                 if (r == SoldCheck.UNKNOWN) unknown++
                 if (p == Platform.DEPOP) {
                     // Depop listings can have a quantity: each drop in Depop's count is a sale there.
                     val key = "depop_qty_" + item.id
-                    val now = Marketplaces.lastDepopQty
+                    val now = Marketplaces.depopQtyById.remove(l.listingId.ifBlank { Marketplaces.parseListing(p, l.url).orEmpty() })
                     val before = store.long(key, -1L).toInt()
                     if (r == SoldCheck.SOLD) {
                         events += SaleEvent(item.id, p, if (before > 0) before else 1)
@@ -210,16 +244,18 @@ object SyncEngine {
 
         for (e in events) log += markSold(ctx, e.itemId, e.platform, "", e.units)
 
-        // Remind once a day about anything that still needs relisting.
-        remindRelists(ctx)
-        runCatching { Shipping.remind(ctx) }
-        runCatching { nudgeStale(ctx) }
-
-        // Discord: recaps for finished days, reports for finished shows.
-        withContext(Dispatchers.IO) { runCatching { DiscordFeed.automatic(ctx) } }
-        withContext(Dispatchers.IO) { runCatching { Backup.automatic(ctx) } }
-        runCatching { Unity.automatic(ctx) }
         DiaWidget.refresh(ctx)
+        suspend fun extras() {
+            // Remind once a day about anything that still needs relisting.
+            runCatching { remindRelists(ctx) }
+            runCatching { Shipping.remind(ctx) }
+            runCatching { nudgeStale(ctx) }
+            // Discord: recaps for finished days, reports for finished shows. Weekly backup. UNiTY orders.
+            withContext(Dispatchers.IO) { runCatching { DiscordFeed.automatic(ctx) } }
+            withContext(Dispatchers.IO) { runCatching { Backup.automatic(ctx) } }
+            runCatching { Unity.automatic(ctx) }
+        }
+        if (quick) background.launch { extras() } else extras()
 
         val units = events.sumOf { it.units }
         val summary = when {

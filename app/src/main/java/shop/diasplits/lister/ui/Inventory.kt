@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import shop.diasplits.lister.Item
 import shop.diasplits.lister.K
@@ -116,9 +117,10 @@ fun InventoryScreen(
         if (syncing) return
         syncing = true
         scope.launch {
-            lastMsg = try { SyncEngine.run(ctx) } catch (e: Exception) { "Check failed: ${e.message}" }
-            // Also look for a new version of the app.
-            val found = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) }.getOrNull() }
+            // Look for a new version of the app at the same time.
+            val upd = async(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) }.getOrNull() }
+            lastMsg = try { SyncEngine.run(ctx, quick = true) } catch (e: Exception) { "Check failed: ${e.message}" }
+            val found = upd.await()
             update = found
             if (found != null) { lastMsg += " · Update ${found.versionName} is ready!"; showUpdate = true }
             else lastMsg += " · App is up to date."

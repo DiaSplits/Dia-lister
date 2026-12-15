@@ -130,7 +130,7 @@ object Marketplaces {
 
     /** Depop's own API with your login (most reliable for Depop). */
     /** Depop's remaining quantity for a listing, from its own API (null if unknown). Set by the last check. */
-    @Volatile var lastDepopQty: Int? = null
+    val depopQtyById = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private fun depopQty(o: JSONObject): Int? {
         for (k in listOf("quantity", "available_quantity", "availableQuantity", "stock")) if (o.has(k) && !o.isNull(k)) return o.optInt(k)
@@ -144,7 +144,7 @@ object Marketplaces {
     }
 
     private suspend fun depopApi(id: String): SoldCheck {
-        lastDepopQty = null
+        depopQtyById.remove(id)
         val token = cookieValue(cookies(Platform.DEPOP.home), "access_token")
         if (token.isBlank()) return SoldCheck.UNKNOWN
         for (u in listOf("https://webapi.depop.com/api/v2/products/$id/", "https://webapi.depop.com/api/v1/products/$id/")) {
@@ -157,7 +157,7 @@ object Marketplaces {
             if (code !in 200..299) continue
             val o = runCatching { JSONObject(body) }.getOrNull() ?: continue
             val st = o.optString("status").lowercase()
-            lastDepopQty = depopQty(o)
+            depopQty(o)?.let { depopQtyById[id] = it }
             if (o.optBoolean("sold") || o.optBoolean("isSold") || st == "sold" || st == "purchased") return SoldCheck.SOLD
             if (st.contains("onsale") || st.contains("on_sale") || st == "active" || o.has("sold")) return SoldCheck.ACTIVE
         }
@@ -199,6 +199,37 @@ object Marketplaces {
             }
             Platform.WIX -> SoldCheck.UNKNOWN
         }
+    }
+
+    private const val MERCARI_SOLD_JS = """
+        async function(){
+          var wait = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };
+          if (/\/login/.test(location.pathname)) return JSON.stringify({err: 'not logged in'});
+          var ids = {};
+          var grab = function(){ [].slice.call(document.querySelectorAll('a[href]')).forEach(function(a){
+            var m = a.getAttribute('href').match(/(m\d{9,13})/); if (m) ids[m[1]] = 1; }); };
+          // The list fills in after the page loads: wait for it (up to ~10s), scrolling to load more.
+          for (var i = 0; i < 14; i++) { grab(); if (Object.keys(ids).length && i > 5) break; window.scrollTo(0, document.body.scrollHeight); await wait(700); }
+          grab();
+          return JSON.stringify({url: location.href, ids: Object.keys(ids)});
+        }
+    """
+
+    /**
+     * Item IDs on your Mercari "in progress" (sold, waiting to ship) and "complete" pages: one or two page loads
+     * instead of opening every listing. Null if those pages couldn't be read.
+     */
+    suspend fun mercariSoldIds(ctx: Context): Set<String>? {
+        val out = mutableSetOf<String>()
+        var ok = false
+        for (page in listOf("in_progress", "complete")) {
+            val raw = PageReader.evalAsync(ctx, "https://www.mercari.com/mypage/listings/$page/", MERCARI_SOLD_JS, timeoutMs = 30_000) ?: continue
+            val o = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            if (o.has("err") || !o.optString("url").contains("mypage")) continue
+            ok = true
+            o.optJSONArray("ids")?.let { a -> for (i in 0 until a.length()) out += a.getString(i) }
+        }
+        return if (ok) out else null
     }
 
     /** One of your Vinted items, from your own wardrobe. */

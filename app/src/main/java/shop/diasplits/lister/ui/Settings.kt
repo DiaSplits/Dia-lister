@@ -470,7 +470,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             if (syncMsg.isNotBlank()) Text(syncMsg, style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
                 saveAll()
-                scope.launch { syncMsg = "Checking…"; syncMsg = try { SyncEngine.run(ctx) } catch (e: Exception) { "Failed: ${e.message}" } }
+                scope.launch { syncMsg = "Checking…"; syncMsg = try { SyncEngine.run(ctx, quick = true) } catch (e: Exception) { "Failed: ${e.message}" } }
             }) { Text("Check now") }
             if (Build.VERSION.SDK_INT >= 33) {
                 OutlinedButton(onClick = { notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
