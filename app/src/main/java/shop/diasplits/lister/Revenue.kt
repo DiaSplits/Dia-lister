@@ -74,7 +74,7 @@ object Revenue {
         runCatching { file!!.writeText(JSONArray().apply { _data.value.forEach { put(it.toJson()) } }.toString()) }
     }
 
-    private val ORDER = listOf("Mercari", "Depop", "Vinted", "Website", "Card reader")
+    private val ORDER = listOf("Mercari", "Depop", "Vinted", "Stripe (website + card reader)")
 
     // ---------------- Stripe: exact numbers ----------------
 
@@ -102,16 +102,22 @@ object Revenue {
                     status = if (t.optString("status") == "available") "available" else "pending",
                     availableOn = day(t.optLong("available_on")),
                 )
-                if (present) pos += sale else web += sale
+                // "available" here means Stripe released it; it's then paid to your bank automatically.
+                val s2 = sale.copy(title = (if (present) "💳 " else "🌐 ") + sale.title, status = if (sale.status == "available") "released" else "pending")
+                if (present) pos += s2 else web += s2
             }
+            // Totals come from your actual Stripe balance (what the Stripe app shows), not from adding up sales:
+            // pending = incoming / future payouts, available = what's sitting in Stripe right now.
+            val bal = StripeSync.call(s, "GET", "/balance")
+            fun sum(k: String) = bal.optJSONArray(k)?.let { a -> (0 until a.length()).sumOf { a.getJSONObject(it).let { o -> if (o.optString("currency") == "usd") o.optLong("amount") else 0L } } } ?: 0L
             val now = System.currentTimeMillis()
-            fun total(l: List<MoneySale>, st: String) = l.filter { it.status == st }.sumOf { it.netCents }
-            put(ctx, PlatformMoney("Website", total(web, "pending"), total(web, "available"), web, now))
-            put(ctx, PlatformMoney("Card reader", total(pos, "pending"), total(pos, "available"), pos, now))
+            _data.value = _data.value.filter { it.source != "Website" && it.source != "Card reader" }
+            put(ctx, PlatformMoney("Stripe (website + card reader)", sum("pending"), sum("available"), (pos + web).sortedByDescending { it.date }, now,
+                if (web.isEmpty()) "" else ""))
         } catch (e: Exception) {
             val msg = if ((e.message ?: "").contains("permission", true) || (e.message ?: "").contains("403"))
                 "Your Stripe key needs \"Balance\" read permission." else (e.message ?: "Couldn't read Stripe")
-            put(ctx, PlatformMoney("Website", -1, -1, emptyList(), System.currentTimeMillis(), msg))
+            put(ctx, PlatformMoney("Stripe (website + card reader)", -1, -1, emptyList(), System.currentTimeMillis(), msg))
             ActivityLog.add("error", "Stripe payouts: $msg")
         }
     }

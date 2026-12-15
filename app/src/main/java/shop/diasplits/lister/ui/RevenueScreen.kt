@@ -101,7 +101,7 @@ fun RevenueScreen(onBack: () -> Unit) {
             items(data, key = { it.source }) { p -> SourceCard(p, open == p.source) { open = if (open == p.source) null else p.source } }
             item {
                 Text(
-                    "Website and card reader numbers come straight from Stripe. Mercari, Depop and Vinted are read from your own balance and sales pages, " +
+                    "Stripe totals match the Stripe app: \"on its way\" is your incoming / future payouts, \"ready\" is your Stripe balance. Website and card reader numbers come straight from Stripe. Mercari, Depop and Vinted are read from your own balance and sales pages, " +
                         "so double-check anything that looks off there. Checked once a day automatically.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -136,7 +136,7 @@ private fun SaleRow(s: MoneySale) {
                     s.date.ifBlank { null },
                     if (s.priceCents >= 0) "sold ${m(s.priceCents)}" else null,
                     if (s.feeCents >= 0) "fees ${m(s.feeCents)}" else null,
-                    when (s.status) { "available" -> "✓ ready"; "paid_out" -> "paid out"; "cancelled" -> "cancelled"; "to_ship" -> "📦 to ship"; else -> "⏳ on its way" } +
+                    when (s.status) { "available" -> "✓ ready"; "released" -> "✓ released to your bank"; "paid_out" -> "paid out"; "cancelled" -> "cancelled"; "to_ship" -> "📦 to ship"; else -> "⏳ on its way" } +
                         (if (s.availableOn.isNotBlank() && s.status == "pending") " (${s.availableOn})" else ""),
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
