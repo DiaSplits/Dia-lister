@@ -133,24 +133,40 @@ object Revenue {
     """
 
     private val PAGES = mapOf(
-        Platform.MERCARI to listOf("https://www.mercari.com/mypage/balance/", "https://www.mercari.com/mypage/listings/in_progress/"),
-        Platform.DEPOP to listOf("https://www.depop.com/sellinghub/sold-items/", "https://www.depop.com/settings/balance/"),
-        Platform.VINTED to listOf("https://www.vinted.com/wallet/balance", "https://www.vinted.com/my_orders/sold"),
+        // Sold-but-not-paid list, then the balance dashboard (the pages you use).
+        Platform.MERCARI to listOf("https://www.mercari.com/mypage/listings/in_progress/?page=1", "https://www.mercari.com/us/selling/dashboard/"),
+        Platform.DEPOP to listOf("https://www.depop.com/sellinghub/"),
     )
+
+    /** Vinted's website doesn't work well on phones, so ask Vinted's own system (with your login) instead. */
+    private const val VINTED_MONEY_JS = """
+        async function(){
+          var get = async function(u){ try { var r = await fetch(u, {credentials: 'include', headers: {'Accept': 'application/json'}}); if (!r.ok) return null; return await r.text(); } catch(e){ return null; } };
+          var me = await get('/api/v2/users/current'); var uid = null;
+          try { uid = JSON.parse(me).user.id; } catch(e) {}
+          if (!uid) return JSON.stringify({url: location.href, text: '', err: 'not logged in'});
+          var urls = ['/api/v2/wallet/balance', '/api/v2/users/' + uid + '/balance', '/api/v2/wallet/invoices/current',
+                      '/api/v2/my_orders?type=sold&status=all&per_page=40', '/api/v2/my_orders?type=sold&per_page=40'];
+          var out = '';
+          for (var i = 0; i < urls.length; i++) { var t = await get(urls[i]); if (t && t.length > 20) out += '\n\nAPI ' + urls[i] + '\n' + t.slice(0, 7000); }
+          return JSON.stringify({url: location.href, text: out});
+        }
+    """
 
     private suspend fun marketplace(ctx: Context, p: Platform) {
         val s = Store.get(ctx)
         if (!s.bool(K.connected(p), false)) return
         val texts = mutableListOf<String>()
-        for (u in PAGES[p].orEmpty()) {
-            val raw = PageReader.evalAsync(ctx, u, TEXT_JS, timeoutMs = 30_000) ?: continue
+        val reads = if (p == Platform.VINTED) listOf("https://www.vinted.com/" to VINTED_MONEY_JS) else PAGES[p].orEmpty().map { it to TEXT_JS }
+        for ((u, js) in reads) {
+            val raw = PageReader.evalAsync(ctx, u, js, timeoutMs = 40_000) ?: continue
             val o = runCatching { JSONObject(raw) }.getOrNull() ?: continue
             val url = o.optString("url"); val text = o.optString("text")
-            if (url.contains("login", true) || url.contains("signin", true)) {
+            if (url.contains("login", true) || url.contains("signin", true) || o.optString("err") == "not logged in") {
                 put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Logged out of ${p.label} in the app. Log in again in Settings."))
                 return
             }
-            ActivityLog.add("check", "Read ${p.label} page ${url.substringAfter(".com")} (${text.length} characters)")
+            ActivityLog.add("check", "Read ${p.label} ${if (p == Platform.VINTED) "account data" else "page " + url.substringAfter(".com")} (${text.length} characters)")
             if (text.length > 100) texts += "PAGE $url\n$text"
         }
         if (texts.isEmpty()) {
@@ -159,7 +175,7 @@ object Revenue {
         }
         if (!Gemini.configured(s)) { put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Add a Gemini key to read the amounts.")); return }
         val prompt = """
-            These are the seller's own ${p.label} account pages (balance / sold items), as plain text.
+            These are the seller's own ${p.label} account pages or account data (balance / sold items), as plain text or JSON.
             Pull out the seller's money. Only use numbers that are on the pages; use null if something isn't shown.
             Return ONLY JSON:
             {"pending_total": dollars on the way (not yet released) or null,
@@ -171,7 +187,8 @@ object Revenue {
             ${texts.joinToString("\n\n").take(24000)}
         """.trimIndent()
         try {
-            val out = Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 2500, lite = true)
+            // (Network calls can't run on the screen's own thread.)
+            val out = withContext(Dispatchers.IO) { Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 2500, lite = true) }
             val o = JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1))
             fun c(v: Any?): Long = when (v) {
                 is Number -> Math.round(v.toDouble() * 100)
@@ -186,7 +203,9 @@ object Revenue {
             } ?: emptyList()
             put(ctx, PlatformMoney(p.label, c(o.opt("pending_total")), c(o.opt("available_total")), sales, System.currentTimeMillis()))
         } catch (e: Exception) {
-            put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Couldn't read the amounts: ${e.message?.take(120)}"))
+            val why = e.message?.take(120) ?: e.javaClass.simpleName
+            ActivityLog.add("error", "${p.label} money: $why")
+            put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Couldn't read the amounts: $why"))
         }
     }
 
