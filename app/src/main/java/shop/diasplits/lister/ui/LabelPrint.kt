@@ -81,7 +81,7 @@ fun LabelPageDialog(task: ShipTask, onClose: () -> Unit) {
                                             .apply { CookieManager.getInstance().getCookie(url)?.let { header("Cookie", it) } }.build()
                                         Http.client.newCall(req).execute().use { r ->
                                             val b = r.body?.bytes() ?: ByteArray(0)
-                                            if (b.size > 4 && String(b, 0, 4) == "%PDF") File(Labels.dir(ctx), "label-${task.platform}-${task.soldAt}.pdf").also { it.writeBytes(b) } else null
+                                            if (b.size > 4 && String(b, 0, 4) == "%PDF") File(Labels.dir(ctx), "label-${task.platform}-${task.soldAt}.pdf").also { it.writeBytes(b) }.let { Labels.printable(ctx, task, it) } else null
                                         }
                                     }.getOrNull()
                                 }

@@ -377,7 +377,7 @@ fun InventoryScreen(
                                     if (t.labelUrl.isNotBlank() || shop.diasplits.lister.Labels.fileFor(ctx, t).exists()) Pill("🖨️ Label", false) {
                                         shipMsg = "Getting the label…"
                                         scope.launch {
-                                            val f = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Labels.download(ctx, t) }.getOrNull() }
+                                            val f = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Labels.download(ctx, t)?.let { shop.diasplits.lister.Labels.printable(ctx, t, it) } }.getOrNull() }
                                             if (f != null) { shipMsg = null; shop.diasplits.lister.Labels.printPdf(ctx, f, "Label ${t.name}") }
                                             else { shipMsg = null; labelPage = shop.diasplits.lister.Shipping.open(store).firstOrNull { it.soldAt == t.soldAt && it.itemId == t.itemId } ?: t }
                                         }

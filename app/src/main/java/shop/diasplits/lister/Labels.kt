@@ -67,6 +67,71 @@ object Labels {
         }, PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.NA_INDEX_4X6).build())
     }
 
+    /**
+     * Vinted labels come on a full letter page. This finds the label on the page (the biggest block of print),
+     * turns it upright and fits it onto a 4×6 page. Labels that are already 4×6 are left as they are.
+     */
+    fun to4x6(ctx: Context, src: File): File {
+        val out = File(src.parentFile, src.nameWithoutExtension + "-4x6.pdf")
+        if (out.exists() && out.lastModified() >= src.lastModified()) return out
+        val pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)
+        android.graphics.pdf.PdfRenderer(pfd).use { r ->
+            val page = r.openPage(0)
+            val wIn = page.width / 72f; val hIn = page.height / 72f
+            if (maxOf(wIn, hIn) <= 6.6f && minOf(wIn, hIn) <= 4.4f) { page.close(); return src }
+            val dpi = 200
+            val bw = (wIn * dpi).toInt(); val bh = (hIn * dpi).toInt()
+            val bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(android.graphics.Color.WHITE)
+            page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+            page.close()
+            val px = IntArray(bw * bh); bmp.getPixels(px, 0, bw, 0, 0, bw, bh)
+            fun dark(i: Int): Boolean { val c = px[i]; return ((c shr 16 and 255) + (c shr 8 and 255) + (c and 255)) < 450 }
+            val rowInk = IntArray(bh) { y -> var n = 0; val o = y * bw; for (x in 0 until bw) if (dark(o + x)) n++; n }
+            // Blocks of print separated by at least ~0.35" of blank paper.
+            val gap = (0.35f * dpi).toInt()
+            val blocks = mutableListOf<IntRange>()
+            var start = -1; var blank = 0
+            for (y in 0 until bh) {
+                if (rowInk[y] > 2) { if (start < 0) start = y; blank = 0 }
+                else if (start >= 0) { blank++; if (blank >= gap) { blocks += start..(y - blank); start = -1; blank = 0 } }
+            }
+            if (start >= 0) blocks += start..(bh - 1 - blank)
+            data class Box(val l: Int, val t: Int, val r: Int, val b: Int) { val w get() = r - l; val h get() = b - t }
+            val boxes = blocks.filter { it.last - it.first > dpi / 2 }.mapNotNull { rows ->
+                var l = bw; var rr = -1
+                for (y in rows) { val o = y * bw; for (x in 0 until bw) if (dark(o + x)) { if (x < l) l = x; if (x > rr) rr = x } }
+                if (rr < 0) null else Box(l, rows.first, rr, rows.last)
+            }
+            val best = boxes.maxByOrNull { b ->
+                val ratio = maxOf(b.w, b.h).toFloat() / maxOf(1, minOf(b.w, b.h))
+                b.w.toFloat() * b.h * (if (ratio in 1.2f..1.9f) 1.6f else 1f)
+            } ?: return src
+            val m = dpi / 20
+            val cl = (best.l - m).coerceAtLeast(0); val ct = (best.t - m).coerceAtLeast(0)
+            var crop = android.graphics.Bitmap.createBitmap(bmp, cl, ct, (best.r + m).coerceAtMost(bw - 1) - cl, (best.b + m).coerceAtMost(bh - 1) - ct)
+            bmp.recycle()
+            if (crop.width > crop.height) {
+                val mx = android.graphics.Matrix().apply { postRotate(90f) }
+                crop = android.graphics.Bitmap.createBitmap(crop, 0, 0, crop.width, crop.height, mx, true)
+            }
+            val doc = android.graphics.pdf.PdfDocument()
+            val pg = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(288, 432, 1).create())
+            val scale = minOf(288f / crop.width, 432f / crop.height)
+            val dw = crop.width * scale; val dh = crop.height * scale
+            val dst = android.graphics.RectF((288 - dw) / 2, (432 - dh) / 2, (288 + dw) / 2, (432 + dh) / 2)
+            pg.canvas.drawBitmap(crop, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            doc.finishPage(pg)
+            out.outputStream().use { doc.writeTo(it) }
+            doc.close(); crop.recycle()
+        }
+        return out
+    }
+
+    /** The file to send to the printer: Vinted's full-page labels get cropped to 4×6. */
+    fun printable(ctx: Context, t: ShipTask, f: File): File =
+        if (t.platform == "Vinted") runCatching { to4x6(ctx, f) }.getOrDefault(f) else f
+
     /** Clears labels for packages shipped more than 2 weeks ago. */
     fun cleanup(ctx: Context) {
         val cutoff = System.currentTimeMillis() - 14L * 86_400_000
