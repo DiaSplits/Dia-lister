@@ -19,6 +19,7 @@ class SaleListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName == GMAIL) { gmail(sbn); return }
         if (sbn.packageName !in APPS) return
         val ex = sbn.notification?.extras ?: return
         val text = listOf("android.title", "android.text", "android.bigText", "android.subText")
@@ -33,7 +34,28 @@ class SaleListener : NotificationListenerService() {
         }
     }
 
+    /** A UNiTY invoice email arrived in Gmail: nudge you to share its PDF into DiaLister. */
+    private fun gmail(sbn: StatusBarNotification) {
+        val ex = sbn.notification?.extras ?: return
+        val text = listOf("android.title", "android.text", "android.bigText", "android.subText", "android.textLines")
+            .joinToString(" ") { k -> ex.getCharSequence(k)?.toString() ?: ex.getCharSequenceArray(k)?.joinToString(" ").orEmpty() }
+        val unity = Regex("unity", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val invoice = Regex("ready for shipment|invoice", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        if (!unity || !invoice) return
+        val key = sbn.key + sbn.postTime
+        if (key == lastInvoice) return
+        lastInvoice = key
+        Notifier.notifyWith(
+            applicationContext, "unity-invoice".hashCode(),
+            "📦 New UNiTY invoice",
+            "Tap to open the email, then tap the PDF → Share → DiaLister. The tariff gets split over those items for you.",
+            sbn.notification.contentIntent,
+        )
+    }
+
     companion object {
+        private const val GMAIL = "com.google.android.gm"
+        @Volatile private var lastInvoice = ""
         @Volatile private var last = 0L
         private val APPS = setOf("com.depop", "com.mercariapp.mercari", "com.mercari.us", "fr.vinted", "com.vinted")
         private val SOLD = Regex("sold|bought|purchas|new order|order (?:received|placed)|paid for|ready to ship|ship (?:your|it)", RegexOption.IGNORE_CASE)

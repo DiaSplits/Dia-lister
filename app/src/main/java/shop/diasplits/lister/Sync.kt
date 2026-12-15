@@ -436,6 +436,24 @@ object SyncEngine {
 object Notifier {
     private const val CHANNEL = "sales"
 
+    /** A notification that opens someone else's screen (e.g. the UNiTY email in Gmail). */
+    fun notifyWith(ctx: Context, nid: Int, title: String, text: String, open: PendingIntent?) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        createChannel(ctx)
+        val n = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .apply { if (open != null) setContentIntent(open) }
+            .build()
+        NotificationManagerCompat.from(ctx).notify(nid, n)
+    }
+
     fun createChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = ctx.getSystemService(NotificationManager::class.java)

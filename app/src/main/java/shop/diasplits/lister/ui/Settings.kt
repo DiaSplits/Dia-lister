@@ -461,7 +461,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             val listening = remember { shop.diasplits.lister.SaleListener.enabled(ctx) }
             Text(
                 if (listening) "✓ Instant checks are on: when the Mercari, Depop or Vinted app says something sold, DiaLister checks right away."
-                else "Turn on instant checks: allow DiaLister to see notifications, and it checks for a sale the moment the Mercari, Depop or Vinted app says something sold. It only looks at those three apps.",
+                else "Turn on instant checks: allow DiaLister to see notifications, and it checks for a sale the moment the Mercari, Depop or Vinted app says something sold. It also spots UNiTY invoice emails in Gmail. It only looks at those apps.",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (!listening) OutlinedButton(onClick = {
