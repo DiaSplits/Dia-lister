@@ -65,7 +65,7 @@ object Suppliers {
 
     // ---------------- Buyee: read your account with your login ----------------
 
-    private const val TEXT_JS = """
+    internal const val TEXT_JS = """
         async function(){
           var wait = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };
           var last = -1, same = 0;
@@ -79,7 +79,7 @@ object Suppliers {
         }
     """
 
-    private suspend fun page(ctx: Context, url: String): JSONObject? =
+    internal suspend fun page(ctx: Context, url: String): JSONObject? =
         PageReader.evalAsync(ctx, url, TEXT_JS, timeoutMs = 35_000)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     /** Today's yen → dollar rate (falls back to a typical rate if it can't be fetched). */

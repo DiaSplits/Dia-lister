@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -69,7 +71,7 @@ import shop.diasplits.lister.Unity
 /** A shared invoice waiting to be read when this screen opens. */
 object IncomingShare { var pendingInvoice by mutableStateOf<Uri?>(null) }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpenItem: (String) -> Unit, onBuyeeLogin: () -> Unit = {}) {
     val ctx = LocalContext.current
@@ -186,6 +188,16 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
     }
     val byMonth = open.filter { it.month.isNotBlank() }.groupBy { it.month }.toSortedMap()
     val shipments by ss.shipments.collectAsState()
+    var picks by remember { mutableStateOf(shop.diasplits.lister.Picks.load(store)) }
+    var editSources by remember { mutableStateOf<String?>(null) }
+    fun findIdeas(shots: List<android.net.Uri>) {
+        busy = "Looking for buy ideas…"; msg = null
+        scope.launch {
+            msg = runCatching { shop.diasplits.lister.Picks.run(ctx, shots) { busy = it } }.getOrElse { "Buy ideas: ${it.message}" }
+            picks = shop.diasplits.lister.Picks.load(store); busy = null
+        }
+    }
+    val pickShots = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) findIdeas(uris) }
     var lotRows by remember { mutableStateOf<List<shop.diasplits.lister.Suppliers.LotRow>?>(null) }
     val pickLot = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isNotEmpty()) {
@@ -270,6 +282,36 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                 }
             }
 
+            item {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("🛒 Buy ideas", style = MaterialTheme.typography.titleMedium)
+                        val last = shop.diasplits.lister.Picks.lastRun(store)
+                        Text(
+                            if (last == 0L) "Each week the app reads what your suppliers are offering and picks what matches the series that sell for you."
+                            else "Updated ${shop.diasplits.lister.EventStore.dayLabel(last)} · refreshes weekly",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        picks.forEach { p ->
+                            Column(Modifier.fillMaxWidth().clickable(enabled = p.url.startsWith("http")) {
+                                runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(p.url))) }
+                            }.padding(vertical = 4.dp)) {
+                                Text((if (p.strength == "high") "⭐ " else "") + p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(listOf(p.supplier, p.price).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(p.why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        shop.diasplits.lister.Picks.skipped(store).takeIf { it.isNotBlank() && picks.isNotEmpty() }?.let {
+                            Text("🙅 $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { findIdeas(emptyList()) }, enabled = busy == null) { Text("Find ideas now") }
+                            OutlinedButton(onClick = { pickShots.launch("image/*") }, enabled = busy == null) { Text("📷 From promo emails") }
+                            TextButton(onClick = { editSources = shop.diasplits.lister.Picks.sourcesText(store) }) { Text("Suppliers…") }
+                        }
+                    }
+                }
+            }
             item {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -401,6 +443,22 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                 }
             }
         }
+    }
+
+    editSources?.let { txt ->
+        var t by remember { mutableStateOf(txt) }
+        AlertDialog(
+            onDismissRequest = { editSources = null },
+            title = { Text("Supplier pages to check") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("One per line: Name | website. The app reads each site's front page and its new / pre-order / sale pages every week.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(t, { t = it }, minLines = 4, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = { TextButton(onClick = { shop.diasplits.lister.Picks.setSources(store, t); editSources = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { editSources = null }) { Text("Cancel") } },
+        )
     }
 
     lotRows?.let { rows ->

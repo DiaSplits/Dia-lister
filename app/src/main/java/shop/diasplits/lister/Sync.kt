@@ -292,6 +292,7 @@ object SyncEngine {
             runCatching { Unity.automatic(ctx) }
             runCatching { Revenue.automatic(ctx) }
             runCatching { Suppliers.automatic(ctx) }
+            runCatching { Picks.automatic(ctx) }
         }
         if (quick) background.launch { extras() } else extras()
 
