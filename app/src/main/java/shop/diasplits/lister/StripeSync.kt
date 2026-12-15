@@ -134,7 +134,7 @@ object StripeSync {
     }
 
     /** One in-person card payment, with whatever it tells us about what was sold. */
-    data class Payment(val id: String, val text: String, val lines: List<Pair<String, Int>>, val amount: Long)
+    data class Payment(val id: String, val text: String, val lines: List<Pair<String, Int>>, val amount: Long, val created: Long = 0)
 
     /** In-person (card-present) payments since the given time, newest first. Needs PaymentIntents: Read. */
     fun inPersonPayments(s: Store, sinceSec: Long, limit: Int = 50): List<Payment> {
@@ -165,7 +165,7 @@ object StripeSync {
                     if (prod.isNotBlank()) lines += prod to line.optInt("quantity", 1).coerceAtLeast(1)
                 }
             }
-            out += Payment(pi.getString("id"), text, lines, pi.optLong("amount"))
+            out += Payment(pi.getString("id"), text, lines, pi.optLong("amount"), pi.optLong("created") * 1000)
         }
         return out
     }

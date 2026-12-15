@@ -232,10 +232,34 @@ object SyncEngine {
                 val payments = withContext(Dispatchers.IO) { StripeSync.inPersonPayments(store, since) }
                 val seen = store.str(K.STRIPE_SEEN).split(",").filter { it.isNotBlank() }.toMutableList()
                 var unmatched = 0
+                val es = EventStore.get(ctx)
                 for (p in payments.reversed()) {
                     if (p.id in seen) continue
                     seen += p.id
                     val hits = StripeSync.match(store, store.items.value, p)
+                    // Count it in your show totals (cash/card by day), matched to the show by date.
+                    if (!es.hasPayment(p.id)) {
+                        val time = if (p.created > 0) p.created else now
+                        val lines = if (hits.isEmpty()) listOf(SaleLine(null, "Payment app sale", 1, p.amount))
+                        else {
+                            val its = hits.map { (id, q) -> store.get(id) to q }
+                            val listed = its.sumOf { (it0, q) -> Math.round((it0?.price?.toDoubleOrNull() ?: 0.0) * 100) * q }
+                            its.map { (it0, q) ->
+                                // Split the paid amount over the items by their prices (so totals match what you were paid).
+                                val each = Math.round((it0?.price?.toDoubleOrNull() ?: 0.0) * 100)
+                                val share = if (listed > 0) p.amount * each / listed else p.amount / its.size / q
+                                SaleLine(it0?.id, it0?.tagName?.ifBlank { it0.title.take(60) } ?: "Item", q, share)
+                            }
+                        }
+                        val rec = SaleRecord(
+                            eventId = es.eventFor(time), time = time, method = "card",
+                            subtotalCents = p.amount, taxCents = 0, totalCents = p.amount, lines = lines, paymentId = p.id,
+                        )
+                        es.addSale(rec)
+                        ActivityLog.add("sale", "Payment app sale ${EventStore.money(p.amount)}" +
+                            (rec.eventId?.let { id -> " → ${es.event(id)?.name}" } ?: " (no show that day)"))
+                        if (rec.eventId != null) DiscordFeed.sale(ctx, rec)
+                    }
                     if (hits.isEmpty()) { unmatched++; continue }
                     for ((itemId, units) in hits) {
                         var left = units
@@ -285,6 +309,28 @@ object SyncEngine {
      * If stock is left, everything else stays up and the website's stock count is updated.
      * If that was the last one, the item comes down everywhere else.
      */
+    /**
+     * Adds your recent Payment app (card reader) sales to your show totals, matched to shows by date.
+     * Only adds sale records: stock was already handled when they happened.
+     */
+    suspend fun importPastPayments(ctx: Context, days: Int = 120): String {
+        val store = Store.get(ctx)
+        if (!StripeSync.configured(store)) return "Add your Stripe key in Settings first."
+        val es = EventStore.get(ctx)
+        val since = System.currentTimeMillis() / 1000 - days * 86_400L
+        val payments = withContext(Dispatchers.IO) { StripeSync.inPersonPayments(store, since, limit = 100) }
+        var added = 0; var matched = 0
+        for (p in payments) {
+            if (es.hasPayment(p.id) || p.created <= 0) continue
+            val ev = es.eventFor(p.created)
+            es.addSale(SaleRecord(eventId = ev, time = p.created, method = "card", subtotalCents = p.amount, taxCents = 0,
+                totalCents = p.amount, lines = listOf(SaleLine(null, "Payment app sale", 1, p.amount)), paymentId = p.id))
+            added++; if (ev != null) matched++
+        }
+        return ("Added $added Payment app sale(s); $matched matched a show by date." +
+            if (added > matched) " Add dates to your shows and the rest will join them." else "").also { ActivityLog.add("sale", it) }
+    }
+
     /** Once a week: point out listings that have been up a long time without selling. */
     private fun nudgeStale(ctx: Context) {
         val store = Store.get(ctx)

@@ -24,11 +24,16 @@ data class ShowEvent(
     val expenses: List<Expense> = emptyList(),
     /** This show's Discord channel, once created. */
     val discordChannelId: String = "",
+    /** Show dates ("yyyy-MM-dd"), optional. Payment app sales on these days count toward this show. */
+    val startDay: String = "",
+    val endDay: String = "",
 ) {
+    fun covers(day: String): Boolean = startDay.isNotBlank() && day >= startDay && day <= endDay.ifBlank { startDay }
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("location", location).put("createdAt", createdAt)
         .put("expenses", JSONArray().apply { expenses.forEach { put(it.toJson()) } })
         .put("discordChannelId", discordChannelId)
+        .put("startDay", startDay).put("endDay", endDay)
 
     companion object {
         fun fromJson(o: JSONObject) = ShowEvent(
@@ -36,6 +41,7 @@ data class ShowEvent(
             createdAt = o.optLong("createdAt"),
             expenses = o.optJSONArray("expenses")?.let { a -> (0 until a.length()).map { Expense.fromJson(a.getJSONObject(it)) } } ?: emptyList(),
             discordChannelId = o.optString("discordChannelId"),
+            startDay = o.optString("startDay"), endDay = o.optString("endDay"),
         )
     }
 }
@@ -135,6 +141,7 @@ class EventStore private constructor(ctx: Context) {
         val l = _events.value.toMutableList(); val i = l.indexOfFirst { it.id == e.id }
         if (i >= 0) l[i] = e else l.add(0, e)
         saveEvents(l)
+        assignLooseSales()
     }
 
     @Synchronized fun deleteEvent(id: String) {
@@ -163,6 +170,35 @@ class EventStore private constructor(ctx: Context) {
     fun pickedToday(): Boolean = prefs.getString(CUR_DAY, null) == today()
     fun setCurrent(eventId: String?) {
         prefs.edit().putString(CUR, eventId).putString(CUR_DAY, today()).apply()
+        // Remember which show you were at each day (for matching Payment app sales later).
+        val m = runCatching { JSONObject(prefs.getString(DAYS, "{}")) }.getOrDefault(JSONObject())
+        m.put(today(), eventId ?: "none")
+        prefs.edit().putString(DAYS, m.toString()).apply()
+    }
+
+    /**
+     * The show a sale at [time] belongs to: the show you picked that day, else a show whose dates cover that day,
+     * else a show you made other sales at that day. Null if none.
+     */
+    fun eventFor(time: Long): String? {
+        val day = dayKey(time)
+        val picked = runCatching { JSONObject(prefs.getString(DAYS, "{}")).optString(day) }.getOrDefault("")
+        if (picked == "none") return null
+        if (picked.isNotBlank() && event(picked) != null) return picked
+        _events.value.firstOrNull { it.covers(day) }?.let { return it.id }
+        return _sales.value.firstOrNull { it.eventId != null && dayKey(it.time) == day }?.eventId
+    }
+
+    fun hasPayment(id: String) = _sales.value.any { it.paymentId == id }
+
+    /** Puts Payment app sales that had no show into the show that matches their date (e.g. after you add show dates). */
+    @Synchronized fun assignLooseSales(): Int {
+        var n = 0
+        val list = _sales.value.map { s ->
+            if (s.eventId == null && s.paymentId?.startsWith("pi_") == true) eventFor(s.time)?.let { n++; s.copy(eventId = it) } ?: s else s
+        }
+        if (n > 0) saveSales(list)
+        return n
     }
     fun currentEvent(): ShowEvent? = if (pickedToday()) event(currentEventId()) else null
 
@@ -251,6 +287,7 @@ class EventStore private constructor(ctx: Context) {
     companion object {
         private const val CUR = "current_event"
         private const val CUR_DAY = "current_event_day"
+        private const val DAYS = "event_by_day"
         @Volatile private var inst: EventStore? = null
         fun get(ctx: Context): EventStore = inst ?: synchronized(this) { inst ?: EventStore(ctx.applicationContext).also { inst = it } }
 

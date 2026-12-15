@@ -121,6 +121,15 @@ fun EventsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item {
+                var importMsg by remember { mutableStateOf<String?>(null) }
+                val scope2 = rememberCoroutineScope()
+                OutlinedButton(onClick = {
+                    importMsg = "Looking for Payment app sales…"
+                    scope2.launch { importMsg = runCatching { shop.diasplits.lister.SyncEngine.importPastPayments(ctx) }.getOrElse { "Couldn't read Stripe: ${it.message}" } }
+                }, modifier = Modifier.fillMaxWidth()) { Text("💳 Add Payment app sales (last 4 months)") }
+                importMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            }
             if (events.isEmpty()) item {
                 Text(
                     "No events yet. When you make your first market sale of the day, the app asks which event you're at. " +
@@ -157,8 +166,8 @@ fun EventsScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     }
 
     if (newDialog) {
-        EventFormDialog(null, onDismiss = { newDialog = false }) { name, loc ->
-            val e = ShowEvent(name = name, location = loc); es.upsertEvent(e); newDialog = false; onOpen(e.id)
+        EventFormDialog(null, onDismiss = { newDialog = false }) { name, loc, start, end ->
+            val e = ShowEvent(name = name, location = loc, startDay = start, endDay = end); es.upsertEvent(e); newDialog = false; onOpen(e.id)
         }
     }
 }
@@ -345,8 +354,8 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
     }
 
     if (editDialog) {
-        EventFormDialog(e, onDismiss = { editDialog = false }) { name, loc ->
-            es.upsertEvent(e.copy(name = name, location = loc)); editDialog = false
+        EventFormDialog(e, onDismiss = { editDialog = false }) { name, loc, start, end ->
+            es.upsertEvent(e.copy(name = name, location = loc, startDay = start, endDay = end)); editDialog = false
         }
     }
     if (newExpense || expenseDialog != null) {
@@ -366,9 +375,20 @@ fun EventDetailScreen(store: Store, eventId: String, onBack: () -> Unit) {
 // ---------------------------------------------------------------- dialogs
 
 @Composable
-fun EventFormDialog(existing: ShowEvent?, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+fun EventFormDialog(existing: ShowEvent?, onDismiss: () -> Unit, onSave: (String, String, String, String) -> Unit) {
+    val ctx = LocalContext.current
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var loc by remember { mutableStateOf(existing?.location ?: "") }
+    var start by remember { mutableStateOf(existing?.startDay ?: "") }
+    var end by remember { mutableStateOf(existing?.endDay ?: "") }
+    fun pick(current: String, set: (String) -> Unit) {
+        val c = java.util.Calendar.getInstance()
+        runCatching { c.time = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(current)!! }
+        android.app.DatePickerDialog(ctx, { _, y, m, d -> set("%04d-%02d-%02d".format(y, m + 1, d)) }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+    }
+    fun label(d: String) = runCatching {
+        java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.US).format(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(d)!!)
+    }.getOrDefault("Pick")
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "New event" else "Edit event") },
@@ -376,9 +396,18 @@ fun EventFormDialog(existing: ShowEvent?, onDismiss: () -> Unit, onSave: (String
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Event name") }, placeholder = { Text("e.g. Tekko 2027") }, singleLine = true)
                 OutlinedTextField(loc, { loc = it }, label = { Text("Location") }, placeholder = { Text("e.g. Pittsburgh, PA") }, singleLine = true)
+                Text("Show dates (optional): Payment app sales on these days are added to this show.", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { pick(start) { start = it; if (end.isBlank() || end < it) end = it } }, modifier = Modifier.weight(1f)) {
+                        Text(if (start.isBlank()) "First day" else label(start), maxLines = 1)
+                    }
+                    OutlinedButton(onClick = { pick(end.ifBlank { start }) { end = it; if (start.isBlank() || start > it) start = it } }, modifier = Modifier.weight(1f)) {
+                        Text(if (end.isBlank()) "Last day" else label(end), maxLines = 1)
+                    }
+                }
             }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim(), loc.trim()) }) { Text("Save") } },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim(), loc.trim(), start, end) }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
