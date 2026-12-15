@@ -75,8 +75,8 @@ object Labels {
         val out = File(src.parentFile, src.nameWithoutExtension + "-4x6.pdf")
         if (out.exists() && out.lastModified() >= src.lastModified()) return out
         val pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)
-        android.graphics.pdf.PdfRenderer(pfd).use { r ->
-            val page = r.openPage(0)
+        android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
+            val page = renderer.openPage(0)
             val wIn = page.width / 72f; val hIn = page.height / 72f
             if (maxOf(wIn, hIn) <= 6.6f && minOf(wIn, hIn) <= 4.4f) { page.close(); return src }
             val dpi = 200
