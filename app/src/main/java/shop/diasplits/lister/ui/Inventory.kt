@@ -90,7 +90,7 @@ import java.io.File
 @Composable
 fun InventoryScreen(
     store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit,
-    onCheckout: () -> Unit = {}, onEvents: () -> Unit = {},
+    onCheckout: () -> Unit = {}, onEvents: () -> Unit = {}, onIncoming: () -> Unit = {},
 ) {
     val allItems by store.items.collectAsState()
     val ctx = LocalContext.current
@@ -237,6 +237,36 @@ fun InventoryScreen(
                                 modifier = Modifier.padding(top = 12.dp),
                             )
                         }
+                    }
+                }
+            }
+
+            // On the way (UNiTY orders)
+            item {
+                val ss = remember { shop.diasplits.lister.SupplyStore.get(ctx) }
+                val supply by ss.lines.collectAsState()
+                val open = supply.filter { it.status != "arrived" }
+                val next = open.map { it.month }.filter { it.isNotBlank() }.minOrNull()
+                Surface(
+                    onClick = onIncoming,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth().doodleCard(variant = 2, seed = 81),
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("🚚 On the way", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                when {
+                                    open.isEmpty() -> "Track your UNiTY preorders and arrival months"
+                                    next == null -> "${open.sumOf { it.qty }} items ordered"
+                                    else -> "${open.sumOf { it.qty }} items · next: ${shop.diasplits.lister.SupplyStore.monthLabel(next)}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text("›", style = MaterialTheme.typography.headlineMedium)
                     }
                 }
             }

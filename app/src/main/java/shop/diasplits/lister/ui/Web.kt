@@ -166,7 +166,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     }
 
     val title = when (screen.mode) {
-        WebMode.LOGIN -> "Log in to ${p?.label}"
+        WebMode.LOGIN -> "Log in to ${p?.label ?: "UNiTY"}"
         WebMode.POST -> "Post to ${p?.label}"
         WebMode.VIEW -> p?.label ?: "Browser"
     }
@@ -179,6 +179,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                 actions = {
                     TextButton(onClick = {
                         if (screen.mode == WebMode.LOGIN && p != null) store.setBool(K.connected(p), true)
+                        if (screen.mode == WebMode.LOGIN && p == null && screen.url.contains("unityb2b")) store.setBool(K.UNITY_CONNECTED, true)
                         CookieManager.getInstance().flush()
                         // Posted but the new listing's page never opened here: ask whether it went through.
                         if (screen.mode == WebMode.POST && captured == null && p != null && p.isMarketplace && item != null) {

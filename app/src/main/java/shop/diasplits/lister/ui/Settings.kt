@@ -58,7 +58,7 @@ import shop.diasplits.lister.SyncEngine
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit) {
+fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit, onUnityLogin: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var gemini by remember { mutableStateOf(store.str(K.GEMINI_KEY)) }
@@ -173,6 +173,16 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                     }
                     OutlinedButton(onClick = { saveAll(); onLogin(p) }) { Text("Log in") }
                 }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("UNiTY B2B (wholesale)", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (store.bool(K.UNITY_CONNECTED, false)) "Logged in · tracks your orders in On the way" else "Not logged in yet",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                OutlinedButton(onClick = { saveAll(); onUnityLogin() }) { Text("Log in") }
             }
 
             Section("Your website (Wix)")

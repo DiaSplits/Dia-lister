@@ -34,6 +34,7 @@ sealed interface Screen {
     data object Settings : Screen
     data object Checkout : Screen
     data object Events : Screen
+    data object Incoming : Screen
     data class EventDetail(val id: String) : Screen
     data class Edit(val itemId: String?) : Screen
     data class Web(val mode: WebMode, val platform: Platform?, val url: String, val itemId: String? = null) : Screen
@@ -41,6 +42,7 @@ sealed interface Screen {
 
 class MainActivity : ComponentActivity() {
     private val deepLink = mutableStateOf<Pair<String?, String?>?>(null)
+    private val openIncoming = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +54,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             DiaTheme {
                 androidx.compose.foundation.layout.Box {
-                    AppRoot(deepLink)
+                    AppRoot(deepLink, openIncoming)
                     shop.diasplits.lister.ui.CelebrationOverlay()
                 }
             }
@@ -65,6 +67,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(i: Intent?) {
+        if (i?.action == Intent.ACTION_SEND && i.type == "application/pdf") {
+            @Suppress("DEPRECATION")
+            val u = i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+            if (u != null) { shop.diasplits.lister.ui.IncomingShare.pendingInvoice = u; openIncoming.value = true }
+            return
+        }
         val url = i?.getStringExtra("open_url")
         val item = i?.getStringExtra("item_id")
         if (url != null || item != null) deepLink.value = url to item
@@ -87,7 +95,7 @@ fun platformForUrl(url: String): Platform? = when {
 }
 
 @Composable
-fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
+fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>, openIncoming: MutableState<Boolean> = mutableStateOf(false)) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     val stack = remember { mutableStateListOf<Screen>(Screen.Inventory) }
@@ -96,6 +104,10 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
 
     fun push(s: Screen) { stack.add(s) }
     fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+
+    LaunchedEffect(openIncoming.value) {
+        if (openIncoming.value) { openIncoming.value = false; if (stack.last() != Screen.Incoming) stack.add(Screen.Incoming) }
+    }
 
     LaunchedEffect(deepLink.value) {
         val link = deepLink.value ?: return@LaunchedEffect
@@ -126,6 +138,13 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
             onSettings = { push(Screen.Settings) },
             onCheckout = { push(Screen.Checkout) },
             onEvents = { push(Screen.Events) },
+            onIncoming = { push(Screen.Incoming) },
+        )
+        Screen.Incoming -> shop.diasplits.lister.ui.IncomingScreen(
+            store = store,
+            onBack = { pop() },
+            onLogin = { push(Screen.Web(WebMode.LOGIN, null, Unity.LOGIN_URL)) },
+            onOpenItem = { push(Screen.Edit(it)) },
         )
         Screen.Checkout -> shop.diasplits.lister.ui.CheckoutScreen(store = store, onBack = { pop() })
         Screen.Events -> shop.diasplits.lister.ui.EventsScreen(onBack = { pop() }, onOpen = { push(Screen.EventDetail(it)) })
@@ -134,6 +153,7 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>) {
             store = store,
             onBack = { pop() },
             onLogin = { p -> push(Screen.Web(WebMode.LOGIN, p, p.loginUrl)) },
+            onUnityLogin = { push(Screen.Web(WebMode.LOGIN, null, Unity.LOGIN_URL)) },
         )
         is Screen.Edit -> EditScreen(
             store = store,

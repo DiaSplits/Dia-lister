@@ -174,6 +174,7 @@ object SyncEngine {
         // Discord: recaps for finished days, reports for finished shows.
         withContext(Dispatchers.IO) { runCatching { DiscordFeed.automatic(ctx) } }
         withContext(Dispatchers.IO) { runCatching { Backup.automatic(ctx) } }
+        runCatching { Unity.automatic(ctx) }
         DiaWidget.refresh(ctx)
 
         val units = events.sumOf { it.units }

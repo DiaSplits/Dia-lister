@@ -18,8 +18,12 @@ import kotlin.coroutines.resume
  * Used when a site blocks plain web requests, which Mercari and Depop do.
  */
 object PageReader {
-    @SuppressLint("SetJavaScriptEnabled")
     suspend fun html(ctx: Context, url: String, settleMs: Long = 3500, timeoutMs: Long = 25_000): String? =
+        eval(ctx, url, "document.documentElement.outerHTML", settleMs, timeoutMs)
+
+    /** Loads [url], waits for it to settle, runs [js] and returns its string result (null on failure/timeout). */
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun eval(ctx: Context, url: String, js: String, settleMs: Long = 2500, timeoutMs: Long = 30_000): String? =
         withTimeoutOrNull(timeoutMs) {
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine { cont ->
@@ -40,7 +44,7 @@ object PageReader {
                             // Let the page's own scripts fill in the listing first.
                             main.postDelayed({
                                 if (done) return@postDelayed
-                                view.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+                                view.evaluateJavascript(js) { raw ->
                                     finish(runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull())
                                 }
                             }, settleMs)

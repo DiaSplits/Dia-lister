@@ -22,7 +22,7 @@ import kotlin.system.exitProcess
 object Backup {
     private const val CHANNEL = "dialister-backups"
     private const val PART_LIMIT = 8L * 1024 * 1024 // Discord allows ~10 MB per file
-    private val DATA_FILES = listOf("items.json", "style.json", "events.json", "sales.json")
+    private val DATA_FILES = listOf("items.json", "style.json", "events.json", "sales.json", "supply.json")
     private val SECRET = Regex("key|secret|token|password|ebay_id|ebay_app", RegexOption.IGNORE_CASE)
 
     private fun sentFile(ctx: Context) = File(ctx.filesDir, "backup_sent.txt")
