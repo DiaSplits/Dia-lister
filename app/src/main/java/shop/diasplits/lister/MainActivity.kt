@@ -159,6 +159,7 @@ fun AppRoot(deepLink: MutableState<Pair<String?, String?>?>, openIncoming: Mutab
             onBack = { pop() },
             onLogin = { push(Screen.Web(WebMode.LOGIN, null, Unity.LOGIN_URL)) },
             onOpenItem = { push(Screen.Edit(it)) },
+            onBuyeeLogin = { push(Screen.Web(WebMode.LOGIN, null, Suppliers.BUYEE_LOGIN)) },
         )
         Screen.Checkout -> shop.diasplits.lister.ui.CheckoutScreen(store = store, onBack = { pop() })
         Screen.Events -> shop.diasplits.lister.ui.EventsScreen(onBack = { pop() }, onOpen = { push(Screen.EventDetail(it)) })

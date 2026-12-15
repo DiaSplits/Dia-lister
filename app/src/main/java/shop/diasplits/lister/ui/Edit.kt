@@ -136,7 +136,7 @@ fun EditScreen(
     var query by remember { mutableStateOf(base.searchQuery) }
     var aiTitle by remember { mutableStateOf(base.aiTitle) }
     var aiDesc by remember { mutableStateOf(base.aiDescription) }
-    var hint by remember { mutableStateOf("") }
+    var hint by remember { mutableStateOf(if (base.title.isBlank()) base.searchQuery else "") }
     var aiNotes by remember { mutableStateOf("") }
     var aiEstimate by remember { mutableStateOf<Double?>(null) }
     var report by remember { mutableStateOf<PriceReport?>(null) }

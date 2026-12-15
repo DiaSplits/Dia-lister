@@ -211,7 +211,7 @@ object Unity {
         // Automatic runs skip items already searched once, to save your Gemini allowance.
         val tried = store.str("unity_web_tried").split(",").filter { it.isNotBlank() }.toMutableSet()
         // Items with only a rough estimate are searched again too.
-        val need = ss.lines.value.filter { it.status != "arrived" && (it.month.isBlank() || it.dateNote.startsWith("Estimate")) && (force || it.key !in tried) }
+        val need = ss.lines.value.filter { it.source == "UNiTY" && it.status != "arrived" && (it.month.isBlank() || it.dateNote.startsWith("Estimate")) && (force || it.key !in tried) }
         if (need.isEmpty()) { fillEstimates(ctx); return "Every item already has a month." }
         val groups = mutableListOf<MutableList<SupplyLine>>()
         need.forEach { l -> groups.firstOrNull { g -> SupplyStore.sameRelease(g[0], l) }?.add(l) ?: groups.add(mutableListOf(l)) }
@@ -313,7 +313,7 @@ object Unity {
         val lead = if (known.isEmpty()) 6 else known[known.size / 2]
         var n = 0
         ss.updateAll { l ->
-            if (l.status == "arrived" || l.month.isNotBlank() || l.orderDate <= 0) l
+            if (l.source != "UNiTY" || l.status == "arrived" || l.month.isNotBlank() || l.orderDate <= 0) l
             else {
                 n++
                 val ordered = f.format(java.util.Date(l.orderDate))
@@ -398,7 +398,7 @@ object Unity {
      */
     suspend fun findImages(ctx: Context, progress: (String) -> Unit = {}): String {
         val ss = SupplyStore.get(ctx)
-        val todo = ss.lines.value.filter { it.image.isBlank() && it.sku.isNotBlank() }.distinctBy { it.sku }
+        val todo = ss.lines.value.filter { it.source == "UNiTY" && it.image.isBlank() && it.sku.isNotBlank() }.distinctBy { it.sku }
         if (todo.isEmpty()) return "Every item has a photo."
         val gate = kotlinx.coroutines.sync.Semaphore(3)
         var done = 0; var got = 0; var fromUnity = 0
@@ -489,7 +489,7 @@ object Unity {
         for (il in lines) {
             var left = il.qty
             val cands = ss.lines.value.filter { l ->
-                l.shipment.isBlank() && l.sku.trimStart('0') == il.sku.trimStart('0') && taken.none { it.first.key == l.key }
+                l.source == "UNiTY" && l.shipment.isBlank() && l.sku.trimStart('0') == il.sku.trimStart('0') && taken.none { it.first.key == l.key }
             }.sortedBy { it.orderDate }
             for (c in cands) { if (left <= 0) break; val q = minOf(left, c.qty); taken += c to q; left -= q }
             if (taken.none { it.first.sku.trimStart('0') == il.sku.trimStart('0') }) missed++

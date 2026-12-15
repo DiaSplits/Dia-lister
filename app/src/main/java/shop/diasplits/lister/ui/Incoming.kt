@@ -71,7 +71,7 @@ object IncomingShare { var pendingInvoice by mutableStateOf<Uri?>(null) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpenItem: (String) -> Unit) {
+fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpenItem: (String) -> Unit, onBuyeeLogin: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val ss = remember { SupplyStore.get(ctx) }
@@ -144,8 +144,40 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
         onOpenItem(item.id)
     }
 
+    // Maki lots: make one listing at a time as you unpack, or the rest as one bulk listing.
+    fun unpackOne(l: SupplyLine) {
+        val unit = if (l.landedCents > 0) l.landedCents else l.unitCents
+        val item = Item(searchQuery = "${l.series.ifBlank { l.name }} merch, from Maki's lot", quantity = 1, cost = "%.2f".format(unit / 100.0))
+        store.upsert(item)
+        ss.update(l.key) { it.copy(listed = it.listed + 1) }
+        onOpenItem(item.id)
+    }
+    fun restAsBulk(l: SupplyLine) {
+        val left = (l.qty - l.listed).coerceAtLeast(1)
+        val unit = if (l.landedCents > 0) l.landedCents else l.unitCents
+        val item = Item(title = "${l.series.ifBlank { l.name }} merch (assorted)", quantity = left, cost = "%.2f".format(unit / 100.0),
+            searchQuery = "${l.series} assorted merch, from Maki's lot")
+        store.upsert(item)
+        ss.update(l.key) { it.copy(listed = it.qty, itemId = item.id) }
+        onOpenItem(item.id)
+    }
+    @Composable
+    fun OrderLine(l: SupplyLine) = when (l.source) {
+        "UNiTY" -> LineCard(l, onArrived = null, onList = { makeListing(l) }, onSetMonth = { setMonthFor = listOf(l) })
+        "Maki" -> LineCard(l,
+            onArrived = if (l.status != "arrived") ({ ss.update(l.key) { it.copy(status = "arrived", arrivedQty = it.qty) } }) else null,
+            onList = null, onSetMonth = { setMonthFor = listOf(l) },
+            extra = if (l.status == "arrived" && l.listed < l.qty) listOf(
+                "Unpack one (${l.qty - l.listed} left)" to { unpackOne(l) },
+                "Rest as one listing" to { restAsBulk(l) },
+            ) else emptyList())
+        else -> LineCard(l,
+            onArrived = if (l.status != "arrived") ({ ss.update(l.key) { it.copy(status = "arrived", arrivedQty = 1) } }) else null,
+            onList = { makeListing(l) }, onSetMonth = null)
+    }
+
     val open = lines.filter { it.status != "arrived" }
-    val needMonth = open.filter { it.month.isBlank() }
+    val needMonth = open.filter { it.source == "UNiTY" && it.month.isBlank() }
     // Group items that share a release so you only set the month once.
     val needGroups = remember(needMonth) {
         val groups = mutableListOf<MutableList<SupplyLine>>()
@@ -154,6 +186,17 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
     }
     val byMonth = open.filter { it.month.isNotBlank() }.groupBy { it.month }.toSortedMap()
     val shipments by ss.shipments.collectAsState()
+    var lotRows by remember { mutableStateOf<List<shop.diasplits.lister.Suppliers.LotRow>?>(null) }
+    val pickLot = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) {
+            busy = "Reading Maki's list…"; msg = null
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Suppliers.readLot(ctx, uris) } }
+                r.onSuccess { lotRows = it }.onFailure { msg = "Couldn't read it: ${it.message}" }
+                busy = null
+            }
+        }
+    }
     var tariffText by remember { mutableStateOf(store.str(K.TARIFF_PCT)) }
     var editTariff by remember { mutableStateOf(false) }
     // Tariff rate: yours if you set one, otherwise learned from the shipment invoices you've added.
@@ -167,7 +210,7 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
     // Next shipment: anything past its month that hasn't come yet, plus the earliest upcoming month.
     val now = SupplyStore.thisMonth()
     val nextMonth = byMonth.keys.firstOrNull { it >= now }
-    val nextLines = open.filter { it.status == "ordered" && it.month.isNotBlank() && (it.month < now || it.month == nextMonth) }
+    val nextLines = open.filter { it.source == "UNiTY" && it.status == "ordered" && it.month.isNotBlank() && (it.month < now || it.month == nextMonth) }
     val arrived = lines.filter { it.status == "arrived" }
 
     Scaffold(
@@ -225,6 +268,33 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                         msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                     }
                 }
+            }
+
+            item {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Other suppliers", style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(onClick = { pickLot.launch("image/*") }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) { Text("＋ Add Maki order (screenshot of her list)") }
+                        if (store.bool(K.BUYEE_CONNECTED, false)) OutlinedButton(onClick = {
+                            busy = "Opening Buyee…"; msg = null
+                            scope.launch { msg = runCatching { shop.diasplits.lister.Suppliers.syncBuyee(ctx) { busy = it } }.getOrElse { "Buyee: ${it.message}" }; busy = null }
+                        }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) { Text("Sync Buyee") }
+                        else OutlinedButton(onClick = onBuyeeLogin, modifier = Modifier.fillMaxWidth()) { Text("Log in to Buyee") }
+                    }
+                }
+            }
+
+            // Maki lots that arrived but aren't all listed yet.
+            val toUnpack = lines.filter { it.source == "Maki" && it.status == "arrived" && it.listed < it.qty }
+            if (toUnpack.isNotEmpty()) {
+                item { Text("To unpack (${toUnpack.sumOf { it.qty - it.listed }} items)", style = MaterialTheme.typography.titleMedium) }
+                items(toUnpack, key = { "u-" + it.key }) { l -> OrderLine(l) }
+            }
+            // Other orders without a month.
+            val undated = open.filter { it.source != "UNiTY" && it.month.isBlank() }
+            if (undated.isNotEmpty()) {
+                item { Text("Ordered (no date yet)", style = MaterialTheme.typography.titleMedium) }
+                items(undated, key = { "n-" + it.key }) { l -> OrderLine(l) }
             }
 
             if (nextLines.isNotEmpty()) item {
@@ -318,7 +388,7 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                     }
                     if (month < now) Text("Past the estimate: these count as arrived once they're on an invoice you've paid and picked up.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                items(ls, key = { it.key }) { l -> LineCard(l, onArrived = null, onList = { makeListing(l) }, onSetMonth = { setMonthFor = listOf(l) }) }
+                items(ls, key = { it.key }) { l -> OrderLine(l) }
             }
 
             if (arrived.isNotEmpty()) {
@@ -326,10 +396,38 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                     TextButton(onClick = { showArrived = !showArrived }) { Text((if (showArrived) "Hide" else "Show") + " arrived (${arrived.size})") }
                 }
                 if (showArrived) items(arrived, key = { it.key }) { l ->
-                    LineCard(l, onArrived = null, onList = if (l.itemId.isBlank()) ({ makeListing(l) }) else ({ onOpenItem(l.itemId) }), onSetMonth = null)
+                    if (l.source == "Maki") OrderLine(l)
+                    else LineCard(l, onArrived = null, onList = if (l.itemId.isBlank()) ({ makeListing(l) }) else ({ onOpenItem(l.itemId) }), onSetMonth = null)
                 }
             }
         }
+    }
+
+    lotRows?.let { rows ->
+        var extra by remember(rows) { mutableStateOf("") }
+        var month by remember(rows) { mutableStateOf("") }
+        var note by remember(rows) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { lotRows = null },
+            title = { Text("Maki's order") },
+            text = {
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    rows.forEach { r -> Text("${r.series}: ${r.qty} × ${EventStore.money(r.eachCents)}", style = MaterialTheme.typography.bodySmall) }
+                    Text("Total ${rows.sumOf { it.qty }} items · ${EventStore.money(rows.sumOf { it.qty * it.eachCents })}", fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(extra, { v -> extra = v.filter { it.isDigit() || it == '.' } }, label = { Text("Shipping + PayPal fees $ (optional)") }, singleLine = true)
+                    OutlinedTextField(month, { month = it }, label = { Text("Expected (e.g. Feb 2027, optional)") }, singleLine = true)
+                    OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val m = SupplyStore.parseMonth(month)
+                    msg = shop.diasplits.lister.Suppliers.addLot(ctx, rows, Math.round((extra.toDoubleOrNull() ?: 0.0) * 100), m, note.trim())
+                    lotRows = null
+                }) { Text("Save order") }
+            },
+            dismissButton = { TextButton(onClick = { lotRows = null }) { Text("Cancel") } },
+        )
     }
 
     fileShipments?.let { list ->
@@ -413,7 +511,7 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun LineCard(l: SupplyLine, onArrived: (() -> Unit)?, onList: (() -> Unit)?, onSetMonth: (() -> Unit)?) {
+private fun LineCard(l: SupplyLine, onArrived: (() -> Unit)?, onList: (() -> Unit)?, onSetMonth: (() -> Unit)?, extra: List<Pair<String, () -> Unit>> = emptyList()) {
     val ctx = LocalContext.current
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
@@ -430,13 +528,16 @@ private fun LineCard(l: SupplyLine, onArrived: (() -> Unit)?, onList: (() -> Uni
                             (if (l.srpCents > 0) " · SRP ${EventStore.money(l.srpCents)}" else ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    val extra = listOfNotNull(
-                        l.series.takeIf { it.isNotBlank() },
+                    val info = listOfNotNull(
+                        l.source.takeIf { it != "UNiTY" },
+                        l.series.takeIf { it.isNotBlank() && l.source != "Maki" },
+                        if (l.source == "Maki" && l.listed > 0) "${l.listed} of ${l.qty} listed" else null,
+                        l.tracking.takeIf { it.isNotBlank() }?.let { "tracking $it" },
                         l.release.takeIf { it.isNotBlank() && l.arrival.isNotBlank() && it != l.arrival }?.let { "releases ${SupplyStore.monthLabel(it)}" },
                         l.dateNote.takeIf { it.isNotBlank() },
                         when (l.status) { "shipped" -> "🚚 shipped"; "arrived" -> "✓ arrived"; else -> null },
                     ).joinToString(" · ")
-                    if (extra.isNotBlank()) Text(extra, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (info.isNotBlank()) Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             // Buttons wrap onto a second line instead of squeezing.
@@ -444,7 +545,8 @@ private fun LineCard(l: SupplyLine, onArrived: (() -> Unit)?, onList: (() -> Uni
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             ) {
-                onArrived?.let { TextButton(onClick = it) { Text("Arrived", maxLines = 1) } }
+                onArrived?.let { TextButton(onClick = it) { Text("Received", maxLines = 1) } }
+                extra.forEach { (label, act) -> TextButton(onClick = act) { Text(label, maxLines = 1) } }
                 onList?.let { TextButton(onClick = it) { Text(if (l.itemId.isBlank()) "Make listing" else "Open listing", maxLines = 1) } }
                 onSetMonth?.let { TextButton(onClick = it) { Text("Month", maxLines = 1) } }
                 if (l.image.isNotBlank()) TextButton(onClick = { Unity.rejectImage(ctx, l.sku, l.image) }) { Text("✕ Wrong photo", maxLines = 1) }

@@ -289,6 +289,7 @@ object SyncEngine {
             withContext(Dispatchers.IO) { runCatching { Backup.automatic(ctx) } }
             runCatching { Unity.automatic(ctx) }
             runCatching { Revenue.automatic(ctx) }
+            runCatching { Suppliers.automatic(ctx) }
         }
         if (quick) background.launch { extras() } else extras()
 

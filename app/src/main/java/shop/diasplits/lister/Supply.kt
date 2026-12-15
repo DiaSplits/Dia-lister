@@ -34,6 +34,12 @@ data class SupplyLine(
     val landedCents: Long = 0,  // unit cost incl. its share of tariff + shipping
     val shipment: String = "",
     val itemId: String = "",    // listing made from this line
+    /** Where it's from: UNiTY, Maki, Buyee. */
+    val source: String = "UNiTY",
+    /** For lots (Maki): how many of these you've made listings for so far. */
+    val listed: Int = 0,
+    /** Tracking number, if known. */
+    val tracking: String = "",
 ) {
     val month: String get() = arrival.ifBlank { release }
     val preorder: Boolean get() = true
@@ -43,7 +49,7 @@ data class SupplyLine(
         .put("arrival", arrival).put("dateNote", dateNote).put("series", series).put("srpCents", srpCents)
         .put("size", size).put("manufacturer", manufacturer).put("image", image).put("looked", looked)
         .put("status", status).put("arrivedQty", arrivedQty).put("landedCents", landedCents)
-        .put("shipment", shipment).put("itemId", itemId)
+        .put("shipment", shipment).put("itemId", itemId).put("source", source).put("listed", listed).put("tracking", tracking)
 
     companion object {
         fun fromJson(o: JSONObject) = SupplyLine(
@@ -51,7 +57,8 @@ data class SupplyLine(
             o.optInt("qty"), o.optLong("unitCents"), o.optString("release"), o.optString("arrival"), o.optString("dateNote"),
             o.optString("series"), o.optLong("srpCents"), o.optString("size"), o.optString("manufacturer"), o.optString("image"),
             o.optBoolean("looked"), o.optString("status", "ordered"), o.optInt("arrivedQty"), o.optLong("landedCents"),
-            o.optString("shipment"), o.optString("itemId"),
+            o.optString("shipment"), o.optString("itemId"), o.optString("source", "UNiTY").ifBlank { "UNiTY" }, o.optInt("listed"),
+            o.optString("tracking"),
         )
     }
 }
