@@ -3,6 +3,7 @@ package shop.diasplits.lister
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import kotlinx.coroutines.async
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -333,51 +334,84 @@ object Unity {
         })()
     """
 
-    /** Finds a product photo for items that don't have one (shown in On the way). */
-    suspend fun findImages(ctx: Context, progress: (String) -> Unit = {}): String {
-        val store = Store.get(ctx)
-        val ss = SupplyStore.get(ctx)
-        val skus = ss.lines.value.filter { it.image.isBlank() && it.sku.isNotBlank() }.distinctBy { it.sku }
-        if (skus.isEmpty()) return "Every item has a photo."
-        val pages = runCatching { JSONObject(store.str("unity_pages")) }.getOrDefault(JSONObject())
-        // Ask for product pages for the ones we don't have a page for yet.
-        val noPage = skus.filter { !pages.has(it.sku) }
-        if (noPage.isNotEmpty() && Gemini.configured(store)) {
-            for ((ci, chunk) in noPage.chunked(10).withIndex()) {
-                if (ci > 0) kotlinx.coroutines.delay(6_000)
-                progress("Finding product pages (${ci * 10 + 1}–${ci * 10 + chunk.size} of ${noPage.size})…")
-                val list = chunk.mapIndexed { i, l -> "$i. ${l.name.removeSuffix(" Pre Order")} | JAN ${l.sku}" }.joinToString("\n")
-                val prompt = """
-                    For each product, give the URL of a real product page that shows its official photo
-                    (AmiAmi, Hobby Search 1999.co.jp, HLJ, Good Smile, the maker's site, Animate). Search by JAN barcode and name.
-                    Use "" if you can't find this exact product.
-                    Reply with ONLY a JSON array: [{"i":0,"page":"https://..."}]
+    /** The main photo on a UNiTY product page (the gallery, not just the page's share image). */
+    private const val UNITY_IMG_JS = """
+        (function(){
+          var m = document.querySelector('meta[property="og:image"]');
+          var src = m && m.content ? m.content : '';
+          if (!src) { var g = document.querySelector('.fotorama__stage__frame img, .fotorama__img, .gallery-placeholder img, img.gallery-placeholder__image, .product.media img'); if (g) src = g.currentSrc || g.src; }
+          if (!src) { var t = document.documentElement.innerHTML.match(/"(?:full|img)"\s*:\s*"(https?:[^"]+?\.(?:jpe?g|png|webp)[^"]*)"/i); if (t) src = t[1].replace(/\\\//g, '/'); }
+          var sku = ((document.body.innerText || '').match(/SKU#?\s*:?\s*(\d{8,14})/) || [])[1] || '';
+          var links = [].slice.call(document.querySelectorAll('a.product-item-link')).map(function(a){ return a.href; });
+          return JSON.stringify({url: location.href, img: src, sku: sku, links: links});
+        })()
+    """
 
-                    $list
-                """.trimIndent()
-                val out = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { Gemini.generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 1200, search = true) }.getOrNull()
-                } ?: break
-                val arr = runCatching { JSONArray(out.substring(out.indexOf('['), out.lastIndexOf(']') + 1)) }.getOrNull() ?: continue
-                for (k in 0 until arr.length()) {
-                    val r = arr.optJSONObject(k) ?: continue
-                    val l = chunk.getOrNull(r.optInt("i", -1)) ?: continue
-                    r.optString("page").takeIf { it.startsWith("http") }?.let { savePage(store, l.sku, it); pages.put(l.sku, it) }
-                }
-            }
+    /** First image result from a Bing image search (the picture's own address, not Bing's thumbnail). */
+    private const val BING_JS = """
+        (function(){
+          var out = [];
+          [].slice.call(document.querySelectorAll('a.iusc')).forEach(function(a){
+            try { var m = JSON.parse(a.getAttribute('m')); if (m && m.murl) out.push(m.murl); } catch(e){}
+          });
+          return JSON.stringify({imgs: out.slice(0, 5)});
+        })()
+    """
+
+    private suspend fun unityImage(ctx: Context, sku: String): String? {
+        val s = runCatching { run(ctx, "$BASE/catalogsearch/result/?q=$sku", UNITY_IMG_JS) }.getOrNull() ?: return null
+        if (s.optString("sku") == sku && s.optString("img").startsWith("http")) return s.optString("img")
+        val links = s.optJSONArray("links") ?: return null
+        for (i in 0 until minOf(2, links.length())) {
+            val p = runCatching { run(ctx, links.getString(i), UNITY_IMG_JS) }.getOrNull() ?: continue
+            if (p.optString("sku") == sku && p.optString("img").startsWith("http")) return p.optString("img")
         }
-        var got = 0
-        val withPage = skus.filter { pages.has(it.sku) }
-        for ((i, l) in withPage.withIndex()) {
-            progress("Getting photos (${i + 1} of ${withPage.size})…")
-            val img = runCatching { PageReader.eval(ctx, pages.getString(l.sku), IMG_JS, settleMs = 2500, timeoutMs = 20_000) }.getOrNull()
-            if (img != null && img.startsWith("http")) {
-                ss.updateAll { x -> if (x.sku == l.sku && x.image.isBlank()) x.copy(image = img) else x }
-                got++
-            }
+        return null
+    }
+
+    private suspend fun bingImage(ctx: Context, query: String): String? {
+        val url = "https://www.bing.com/images/search?q=" + java.net.URLEncoder.encode(query, "UTF-8") + "&first=1"
+        val raw = PageReader.eval(ctx, url, BING_JS, settleMs = 2000, timeoutMs = 20_000) ?: return null
+        val a = runCatching { JSONObject(raw).optJSONArray("imgs") }.getOrNull() ?: return null
+        return (0 until a.length()).map { a.getString(it) }.firstOrNull { it.startsWith("http") && !it.contains(".svg") }
+    }
+
+    /**
+     * Finds a product photo for items that don't have one (shown in On the way):
+     * UNiTY's own product page first, then an image search by barcode, then by name. Uses no AI.
+     */
+    suspend fun findImages(ctx: Context, progress: (String) -> Unit = {}): String {
+        val ss = SupplyStore.get(ctx)
+        val todo = ss.lines.value.filter { it.image.isBlank() && it.sku.isNotBlank() }.distinctBy { it.sku }
+        if (todo.isEmpty()) return "Every item has a photo."
+        val gate = kotlinx.coroutines.sync.Semaphore(3)
+        var done = 0; var got = 0; var fromUnity = 0
+        val lock = Any()
+        kotlinx.coroutines.coroutineScope {
+            todo.map { l ->
+                async {
+                    gate.acquire()
+                    try {
+                        val name = l.name.removeSuffix(" Pre Order").trim()
+                        var img = unityImage(ctx, l.sku)
+                        if (img != null) synchronized(lock) { fromUnity++ }
+                        if (img == null) img = bingImage(ctx, l.sku)
+                        if (img == null) img = bingImage(ctx, name + (if (l.manufacturer.isNotBlank()) " " + l.manufacturer else "") + " figure")
+                        if (img != null) {
+                            ss.updateAll { x -> if (x.sku == l.sku && x.image.isBlank()) x.copy(image = img) else x }
+                            synchronized(lock) { got++ }
+                        }
+                    } finally {
+                        gate.release()
+                        synchronized(lock) { done++ }
+                        progress("Finding photos ($done of ${todo.size})…")
+                    }
+                }
+            }.forEach { it.await() }
         }
         val left = ss.lines.value.filter { it.image.isBlank() }.distinctBy { it.sku }.size
-        return "Found $got photo(s)." + if (left > 0) " $left item(s) still without one." else ""
+        return ("Found $got photo(s) ($fromUnity from UNiTY, ${got - fromUnity} from image search)." +
+            if (left > 0) " $left item(s) still without one." else "").also { ActivityLog.add("unity", it) }
     }
 
     // ---------------- shipment invoices ----------------
