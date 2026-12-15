@@ -353,38 +353,43 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun LineCard(l: SupplyLine, onArrived: (() -> Unit)?, onList: (() -> Unit)?, onSetMonth: (() -> Unit)?) {
     val ctx = LocalContext.current
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (l.image.isNotBlank()) {
-                AsyncImage(l.image, null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
-                Spacer(Modifier.width(10.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text("${l.qty}× ${l.name.removeSuffix(" Pre Order")}", fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val unit = if (l.landedCents > 0) l.landedCents else l.unitCents
-                Text(
-                    "${EventStore.money(unit)} each" + (if (l.landedCents > 0) " with tariff + shipping" else "") +
-                        (if (l.srpCents > 0) " · SRP ${EventStore.money(l.srpCents)}" else ""),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    listOfNotNull(
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                if (l.image.isNotBlank()) {
+                    AsyncImage(l.image, null, contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)))
+                    Spacer(Modifier.width(12.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("${l.qty}× ${l.name.removeSuffix(" Pre Order")}", fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val unit = if (l.landedCents > 0) l.landedCents else l.unitCents
+                    Text(
+                        "${EventStore.money(unit)} each" + (if (l.landedCents > 0) " with tariff + shipping" else "") +
+                            (if (l.srpCents > 0) " · SRP ${EventStore.money(l.srpCents)}" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    val extra = listOfNotNull(
                         l.series.takeIf { it.isNotBlank() },
                         l.release.takeIf { it.isNotBlank() && l.arrival.isNotBlank() && it != l.arrival }?.let { "releases ${SupplyStore.monthLabel(it)}" },
                         l.dateNote.takeIf { it.isNotBlank() },
                         when (l.status) { "shipped" -> "🚚 shipped"; "arrived" -> "✓ arrived"; else -> null },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    onArrived?.let { TextButton(onClick = it) { Text("Arrived") } }
-                    onList?.let { TextButton(onClick = it) { Text(if (l.itemId.isBlank()) "Make listing" else "Open listing") } }
-                    onSetMonth?.let { TextButton(onClick = it) { Text("Month") } }
-                    if (l.image.isNotBlank()) TextButton(onClick = { Unity.rejectImage(ctx, l.sku, l.image) }) { Text("Wrong photo") }
+                    ).joinToString(" · ")
+                    if (extra.isNotBlank()) Text(extra, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            // Buttons wrap onto a second line instead of squeezing.
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
+                onArrived?.let { TextButton(onClick = it) { Text("Arrived", maxLines = 1) } }
+                onList?.let { TextButton(onClick = it) { Text(if (l.itemId.isBlank()) "Make listing" else "Open listing", maxLines = 1) } }
+                onSetMonth?.let { TextButton(onClick = it) { Text("Month", maxLines = 1) } }
+                if (l.image.isNotBlank()) TextButton(onClick = { Unity.rejectImage(ctx, l.sku, l.image) }) { Text("✕ Wrong photo", maxLines = 1) }
             }
         }
     }
