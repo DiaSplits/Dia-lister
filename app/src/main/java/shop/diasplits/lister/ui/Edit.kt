@@ -145,6 +145,8 @@ fun EditScreen(
     var info by remember { mutableStateOf<String?>(null) }
     var pasteFor by remember { mutableStateOf<Platform?>(null) }
     var soldMenu by remember { mutableStateOf(false) }
+    var soldOnPick by remember { mutableStateOf<Pair<Platform?, Boolean>?>(null) } // (where, picked)
+    var fixPrice by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val toggles = remember {
         mutableStateMapOf<Platform, Boolean>().apply {
@@ -671,21 +673,13 @@ fun EditScreen(
                             DropdownMenuItem(text = { Text("Sold on ${p.label}") }, onClick = {
                                 soldMenu = false
                                 save()
-                                scope.launch {
-                                    busy = "Updating…"
-                                    info = SyncEngine.markSold(ctx, itemId, p, "")
-                                    busy = null
-                                }
+                                soldOnPick = p to true
                             })
                         }
                         DropdownMenuItem(text = { Text("Sold in person") }, onClick = {
                             soldMenu = false
                             save()
-                            scope.launch {
-                                busy = "Updating…"
-                                info = SyncEngine.markSold(ctx, itemId, null, "")
-                                busy = null
-                            }
+                            soldOnPick = null to true
                         })
                     }
                 }
@@ -701,7 +695,49 @@ fun EditScreen(
                             Text("📦 Shipped (${ship.platform})")
                         }
                     }
+                    if (item.soldCount > 0 || item.sold) OutlinedButton(onClick = { fixPrice = true }, enabled = busy == null) { Text("💲 Sold for a different price") }
                     if (item.soldCount > 0 || item.sold) OutlinedButton(onClick = { confirmUndo = true }, enabled = busy == null) { Text("↩ Undo last sale") }
+                }
+                soldOnPick?.let { (where, _) ->
+                    var amt by remember(where) { mutableStateOf(item.price) }
+                    AlertDialog(
+                        onDismissRequest = { soldOnPick = null },
+                        title = { Text("Sold ${where?.let { "on ${it.label}" } ?: "in person"}") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Accepted an offer? Put what it actually sold for (each).", style = MaterialTheme.typography.bodySmall)
+                                OutlinedTextField(amt, { v -> amt = v.filter { it.isDigit() || it == '.' } }, label = { Text("Sold for $") }, singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = {
+                            soldOnPick = null
+                            scope.launch { busy = "Updating…"; info = SyncEngine.markSold(ctx, itemId, where, amt); busy = null }
+                        }) { Text("Mark sold") } },
+                        dismissButton = { TextButton(onClick = { soldOnPick = null }) { Text("Cancel") } },
+                    )
+                }
+                if (fixPrice) {
+                    var amt by remember { mutableStateOf(item.soldPrice.ifBlank { item.price }) }
+                    AlertDialog(
+                        onDismissRequest = { fixPrice = false },
+                        title = { Text("What did it sell for?") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("For an accepted offer: changes the last sale's price in your sales and insights.", style = MaterialTheme.typography.bodySmall)
+                                OutlinedTextField(amt, { v -> amt = v.filter { it.isDigit() || it == '.' } }, label = { Text("Sold for $ (each)") }, singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = {
+                            fixPrice = false
+                            val cents = Math.round((amt.toDoubleOrNull() ?: 0.0) * 100)
+                            shop.diasplits.lister.Ledger.setLatestPrice(ctx, itemId, cents)
+                            store.update(itemId) { it.copy(soldPrice = "%.2f".format(cents / 100.0)) }
+                            info = "Last sale now recorded at $${"%.2f".format(cents / 100.0)}."
+                        }) { Text("Save") } },
+                        dismissButton = { TextButton(onClick = { fixPrice = false }) { Text("Cancel") } },
+                    )
                 }
                 if (confirmUndo) AlertDialog(
                     onDismissRequest = { confirmUndo = false },

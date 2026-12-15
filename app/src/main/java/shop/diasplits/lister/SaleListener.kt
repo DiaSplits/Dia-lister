@@ -18,6 +18,11 @@ import kotlinx.coroutines.launch
 class SaleListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Anything still in the notification shade when the listener (re)starts. */
+    override fun onListenerConnected() {
+        runCatching { activeNotifications?.filter { it.packageName in APPS }?.sortedBy { it.postTime }?.forEach { onNotificationPosted(it) } }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == GMAIL) { gmail(sbn); return }
         if (sbn.packageName !in APPS) return
@@ -25,10 +30,15 @@ class SaleListener : NotificationListenerService() {
         val text = listOf("android.title", "android.text", "android.bigText", "android.subText")
             .joinToString(" ") { ex.getCharSequence(it)?.toString().orEmpty() }
         if (!SOLD.containsMatchIn(text)) return
+        val key = sbn.packageName + sbn.postTime
+        if (key in seen) return
+        seen += key; if (seen.size > 50) seen.removeAt(0)
+        // Saved as it arrives, so clearing the notification later doesn't lose it.
+        ActivityLog.add("sale", "${appName(sbn.packageName)} notification: ${text.replace(Regex("\\s+"), " ").trim().take(160)}")
         val now = System.currentTimeMillis()
         if (now - last < 45_000) return
         last = now
-        ActivityLog.add("check", "${sbn.packageName.substringAfterLast('.')} app said something sold — checking now")
+        ActivityLog.add("check", "${appName(sbn.packageName)} app said something sold — checking now")
         scope.launch {
             delay(20_000) // give the marketplace a moment to mark the listing sold
             runCatching { SyncEngine.run(applicationContext) }
@@ -59,7 +69,9 @@ class SaleListener : NotificationListenerService() {
         @Volatile private var lastInvoice = ""
         @Volatile private var last = 0L
         private val APPS = setOf("com.depop", "com.mercariapp.mercari", "com.mercari.us", "fr.vinted", "com.vinted")
-        private val SOLD = Regex("sold|bought|purchas|new order|order (?:received|placed)|paid for|ready to ship|ship (?:your|it)", RegexOption.IGNORE_CASE)
+        private val SOLD = Regex("sold|bought|purchas|new order|order (?:received|placed)|paid for|ready to ship|ship (?:your|it)|made a sale|new sale|offer (?:was )?accepted|accepted (?:your|the|an) offer|shipping label", RegexOption.IGNORE_CASE)
+        private val seen = mutableListOf<String>()
+        private fun appName(pkg: String) = when { "depop" in pkg -> "Depop"; "mercari" in pkg -> "Mercari"; "vinted" in pkg -> "Vinted"; else -> pkg }
 
         fun enabled(ctx: Context): Boolean {
             val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false

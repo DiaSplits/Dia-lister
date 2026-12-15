@@ -45,6 +45,12 @@ object Ledger {
 
     @Synchronized fun add(ctx: Context, e: LedgerEntry) { load(ctx); _entries.value = _entries.value + e; save() }
 
+    /** Fixes what the most recent sale of an item actually sold for (an accepted offer). */
+    @Synchronized fun setLatestPrice(ctx: Context, itemId: String, eachCents: Long): Boolean {
+        val last = load(ctx).filter { it.itemId == itemId }.maxByOrNull { it.time } ?: return false
+        _entries.value = _entries.value.map { if (it === last) it.copy(priceCents = eachCents) else it }; save(); return true
+    }
+
     /** Takes back the most recent sale of an item (e.g. an offer that was never paid). */
     @Synchronized fun removeLatest(ctx: Context, itemId: String): LedgerEntry? {
         val last = load(ctx).filter { it.itemId == itemId }.maxByOrNull { it.time } ?: return null
