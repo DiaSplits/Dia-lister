@@ -128,6 +128,13 @@ fun InventoryScreen(
             // Look for a new version of the app at the same time.
             val upd = async(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) }.getOrNull() }
             lastMsg = try { SyncEngine.run(ctx, quick = true) } catch (e: Exception) { "Check failed: ${e.message}" }
+            // Buyer names and shipping labels for anything waiting to ship (from your sale emails).
+            if (shop.diasplits.lister.InvoiceMail.configured(store) && shop.diasplits.lister.Shipping.open(store).isNotEmpty()) {
+                val got = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.InvoiceMail.matchSaleEmails(ctx) } }
+                got.onSuccess { n -> if (n > 0) lastMsg += " · Found labels for $n to ship." }
+                    .onFailure { lastMsg += " · Labels: ${it.message}" }
+                store.setLong("sale_mail_last", System.currentTimeMillis())
+            }
             val found = upd.await()
             update = found
             if (found != null) { lastMsg += " · Update ${found.versionName} is ready!"; showUpdate = true }
