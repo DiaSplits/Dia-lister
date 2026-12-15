@@ -18,10 +18,14 @@ import javax.mail.search.ReceivedDateTerm
 object InvoiceMail {
     const val K_ADDRESS = "gmail_address"
     const val K_PASSWORD = "gmail_app_password" // never backed up (Backup skips anything named password)
+    /** A second Gmail (where Vinted emails go). */
+    const val K_ADDRESS2 = "gmail2_address"
+    const val K_PASSWORD2 = "gmail2_app_password"
     private const val K_SEEN = "gmail_invoices_seen"
     private const val K_LAST = "gmail_invoices_last"
 
-    fun configured(s: Store) = s.str(K_PASSWORD).isNotBlank()
+    fun configured(s: Store) = s.str(K_PASSWORD).isNotBlank() || configured2(s)
+    fun configured2(s: Store) = s.str(K_PASSWORD2).isNotBlank() && s.str(K_ADDRESS2).isNotBlank()
     fun address(s: Store) = s.str(K_ADDRESS).ifBlank { "dia.splits@gmail.com" }
 
     private fun pdfs(p: Part, out: MutableList<Pair<String, ByteArray>>) {
@@ -35,7 +39,10 @@ object InvoiceMail {
     /** Checks for new UNiTY invoice emails. [days] = how far back to look the first time. */
     fun check(ctx: Context, days: Int = 30): String {
         val s = Store.get(ctx)
-        if (!configured(s)) throw Exception("Add your Gmail app password in Settings first.")
+        if (s.str(K_PASSWORD).isBlank()) {
+            if (configured2(s)) return "Matched ${runCatching { matchSaleEmails(ctx) }.getOrDefault(0)} sale email(s) to To ship."
+            throw Exception("Add your Gmail app password in Settings first.")
+        }
         val props = Properties().apply {
             put("mail.store.protocol", "imaps"); put("mail.imaps.host", "imap.gmail.com"); put("mail.imaps.port", "993")
             put("mail.imaps.ssl.enable", "true"); put("mail.imaps.connectiontimeout", "20000"); put("mail.imaps.timeout", "60000")
@@ -92,14 +99,16 @@ object InvoiceMail {
         runCatching { check(ctx) }.onFailure { ActivityLog.add("error", "Invoice emails: ${it.message}") }
     }
 
-    private fun connect(s: Store): javax.mail.Store {
+    private fun connect(s: Store): javax.mail.Store = connect(address(s), s.str(K_PASSWORD))
+
+    private fun connect(address: String, password: String): javax.mail.Store {
         val props = Properties().apply {
             put("mail.store.protocol", "imaps"); put("mail.imaps.host", "imap.gmail.com"); put("mail.imaps.port", "993")
             put("mail.imaps.ssl.enable", "true"); put("mail.imaps.connectiontimeout", "20000"); put("mail.imaps.timeout", "60000")
         }
         val store = Session.getInstance(props).getStore("imaps")
-        try { store.connect("imap.gmail.com", address(s), s.str(K_PASSWORD).replace(" ", "")) }
-        catch (e: Exception) { throw Exception("Gmail didn't accept the sign-in. Check the app password (and that IMAP is on in Gmail settings).") }
+        try { store.connect("imap.gmail.com", address, password.replace(" ", "")) }
+        catch (e: Exception) { throw Exception("Gmail ($address) didn't accept the sign-in. Check the app password (and that IMAP is on in Gmail settings).") }
         return store
     }
 
@@ -147,22 +156,59 @@ object InvoiceMail {
         }
     }
 
-    /** Reads recent Mercari/Depop sale emails and puts the buyer's name and town on the matching To ship item. */
+    private fun openAll(store: javax.mail.Store): Folder =
+        runCatching { store.getFolder("[Gmail]/All Mail").also { it.open(Folder.READ_ONLY) } }
+            .getOrElse { store.getFolder("INBOX").also { it.open(Folder.READ_ONLY) } }
+
+    /** Vinted emails: their format varies, so the AI reads them. */
+    private fun vintedSales(ctx: Context, since: java.util.Date): List<SaleMail> {
+        val s = Store.get(ctx)
+        if (!configured2(s) || !Gemini.configured(s)) return emptyList()
+        val store = connect(s.str(K_ADDRESS2), s.str(K_PASSWORD2))
+        val texts = try {
+            val folder = openAll(store)
+            val found = folder.search(AndTerm(FromStringTerm("vinted"), ReceivedDateTerm(ComparisonTerm.GE, since)))
+            val t = found.sortedByDescending { it.receivedDate }.take(12).mapNotNull { m ->
+                runCatching { "SUBJECT: ${m.subject}\n" + bodyText(m).replace(Regex("<[^>]+>"), " ").replace(Regex("https?://\\S+"), "").replace(Regex("[ \\t]+"), " ").take(2500) }.getOrNull()
+            }
+            folder.close(false); t
+        } finally { runCatching { store.close() } }
+        if (texts.isEmpty()) return emptyList()
+        val prompt = """
+            These are emails from Vinted to a seller. For each one that is about an item the seller SOLD and needs to ship
+            (sale / shipping label / time to ship), give the item title and who it ships to. Skip anything else.
+            Return ONLY JSON: {"sales":[{"title":"item title","buyer":"buyer's name or username","place":"City, ST zip"}]}
+
+        """.trimIndent() + texts.mapIndexed { i, t -> "=== EMAIL ${i + 1} ===\n$t" }.joinToString("\n\n")
+        val out = Gemini.generate(s, org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)), json = true, maxTokens = 1500, lite = true)
+        val a = runCatching { org.json.JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)).optJSONArray("sales") }.getOrNull() ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
+            SaleMail("Vinted", "", it.optString("title"), it.optString("buyer"), it.optString("place"))
+        }
+    }
+
+    /** Reads recent sale emails (Mercari/Depop here, Vinted from your other Gmail) and puts the buyer's name and town on the matching To ship item. */
     fun matchSaleEmails(ctx: Context): Int {
         val s = Store.get(ctx)
         val waiting = Shipping.open(s).filter { it.buyer.isBlank() }
         if (waiting.isEmpty()) return 0
-        val store = connect(s)
+        val since = java.util.Date(waiting.minOf { it.soldAt } - 2L * 86_400_000)
+        val mails = mutableListOf<SaleMail>()
+        if (s.str(K_PASSWORD).isNotBlank() && waiting.any { it.platform == "Mercari" || it.platform == "Depop" }) {
+            val store = connect(s)
+            try {
+                val folder = openAll(store)
+                val terms = javax.mail.search.OrTerm(arrayOf(FromStringTerm("mercari.com"), FromStringTerm("depop.com")))
+                val found = folder.search(AndTerm(terms, ReceivedDateTerm(ComparisonTerm.GE, since)))
+                mails += found.filter { Regex("made a sale", RegexOption.IGNORE_CASE).containsMatchIn(it.subject.orEmpty()) }
+                    .mapNotNull { m -> runCatching { parseSale(m.subject.orEmpty(), m.from?.firstOrNull()?.toString().orEmpty().lowercase(), bodyText(m)) }.getOrNull() }
+                folder.close(false)
+            } finally { runCatching { store.close() } }
+        }
+        if (waiting.any { it.platform == "Vinted" }) mails += runCatching { vintedSales(ctx, since) }
+            .onFailure { ActivityLog.add("error", "Vinted emails: ${it.message}") }.getOrDefault(emptyList())
         var n = 0
-        try {
-            val folder = runCatching { store.getFolder("[Gmail]/All Mail").also { it.open(Folder.READ_ONLY) } }
-                .getOrElse { store.getFolder("INBOX").also { it.open(Folder.READ_ONLY) } }
-            val since = java.util.Date(waiting.minOf { it.soldAt } - 2L * 86_400_000)
-            val terms = javax.mail.search.OrTerm(arrayOf(FromStringTerm("mercari.com"), FromStringTerm("depop.com")))
-            val found = folder.search(AndTerm(terms, ReceivedDateTerm(ComparisonTerm.GE, since)))
-            val mails = found.filter { Regex("made a sale", RegexOption.IGNORE_CASE).containsMatchIn(it.subject.orEmpty()) }
-                .mapNotNull { m -> runCatching { parseSale(m.subject.orEmpty(), m.from?.firstOrNull()?.toString().orEmpty().lowercase(), bodyText(m)) }.getOrNull() }
-            folder.close(false)
+        run {
             fun norm(x: String) = x.lowercase().replace(Regex("[^a-z0-9]"), "")
             val used = mutableSetOf<SaleMail>()
             for (t in waiting) {
@@ -178,7 +224,7 @@ object InvoiceMail {
                 Shipping.update(s, t.soldAt, t.itemId) { it.copy(buyer = hit.buyer.take(60), place = hit.place.take(60)) }
                 n++
             }
-        } finally { runCatching { store.close() } }
+        }
         if (n > 0) ActivityLog.add("info", "Matched $n sale email(s) to To ship (buyer name and town for your labels)")
         return n
     }

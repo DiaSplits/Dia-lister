@@ -218,6 +218,22 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                         }
                     }) { Text("Read older ones") }
                 }
+                Text("Second Gmail (where your Vinted emails go) — used to show who each Vinted sale ships to.", style = MaterialTheme.typography.bodySmall)
+                var g2Addr by remember { mutableStateOf(store.str(shop.diasplits.lister.InvoiceMail.K_ADDRESS2)) }
+                var g2Pass by remember { mutableStateOf(store.str(shop.diasplits.lister.InvoiceMail.K_PASSWORD2)) }
+                OutlinedTextField(g2Addr, { g2Addr = it.trim() }, label = { Text("Second Gmail address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Secret("App password for that Gmail", g2Pass) { g2Pass = it }
+                OutlinedButton(enabled = !gBusy, onClick = {
+                    store.setStr(shop.diasplits.lister.InvoiceMail.K_ADDRESS2, g2Addr)
+                    store.setStr(shop.diasplits.lister.InvoiceMail.K_PASSWORD2, g2Pass.trim())
+                    gBusy = true; gMsg = "Checking sale emails…"
+                    scope.launch {
+                        gMsg = withContext(Dispatchers.IO) {
+                            runCatching { "Matched ${shop.diasplits.lister.InvoiceMail.matchSaleEmails(ctx)} sale email(s) to To ship." }.getOrElse { it.message }
+                        }
+                        gBusy = false
+                    }
+                }) { Text("Save & match sale emails") }
                 gMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             }
 
