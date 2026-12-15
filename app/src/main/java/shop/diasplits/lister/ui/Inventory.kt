@@ -318,34 +318,52 @@ fun InventoryScreen(
                         openShips.sortedBy { it.shipBy }.forEach { t ->
                             val hoursLeft = ((t.shipBy - System.currentTimeMillis()) / 3_600_000L)
                             var rowMenu by remember(t.soldAt, t.itemId) { mutableStateOf(false) }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).clickable { onOpen(t.itemId) }) {
-                                    Text((if (t.units > 1) "${t.units}× " else "") + t.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${t.platform} · ${t.box.ifBlank { "pick a box" }} · " +
-                                            when { hoursLeft < 0 -> "overdue!"; hoursLeft < 24 -> "ship today"; else -> "ship by ${shop.diasplits.lister.EventStore.dayLabel(t.shipBy)}" },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (hoursLeft < 24) Color(0xFFB8243F) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                            val photo = store.get(t.itemId)?.photos?.firstOrNull()
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    if (photo != null) {
+                                        AsyncImage(
+                                            model = java.io.File(photo), contentDescription = null, contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).clickable { onOpen(t.itemId) },
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                    }
+                                    Column(Modifier.weight(1f).clickable { onOpen(t.itemId) }) {
+                                        Text(
+                                            (if (t.units > 1) "${t.units}× " else "") + t.name,
+                                            style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                                            maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "${t.platform} · ${t.box.ifBlank { "pick a box" }} · " +
+                                                when {
+                                                    hoursLeft < 0 -> "overdue!"; hoursLeft < 24 -> "ship today"
+                                                    else -> "ship by " + java.text.SimpleDateFormat("EEE MMM d", java.util.Locale.US).format(java.util.Date(t.shipBy))
+                                                },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (hoursLeft < 24) Color(0xFFB8243F) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Box {
+                                        TextButton(onClick = { rowMenu = true }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("⋯") }
+                                        DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
+                                            DropdownMenuItem(text = { Text("Didn't get paid — undo sale") }, onClick = {
+                                                rowMenu = false
+                                                scope.launch { shipMsg = shop.diasplits.lister.SyncEngine.undoSale(ctx, t.itemId) }
+                                            })
+                                            DropdownMenuItem(text = { Text("Remove from To ship") }, onClick = {
+                                                rowMenu = false
+                                                shop.diasplits.lister.Shipping.remove(store, t.soldAt, t.itemId)
+                                            })
+                                        }
+                                    }
                                 }
-                                Pill(if (t.packed) "Packed ✓" else "Packed", t.packed) {
-                                    shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(packed = !it.packed) }
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Pill("Shipped", false) {
-                                    shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(shipped = true) }
-                                }
-                                Box {
-                                    TextButton(onClick = { rowMenu = true }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("⋯") }
-                                    DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
-                                        DropdownMenuItem(text = { Text("Didn't get paid — undo sale") }, onClick = {
-                                            rowMenu = false
-                                            scope.launch { shipMsg = shop.diasplits.lister.SyncEngine.undoSale(ctx, t.itemId) }
-                                        })
-                                        DropdownMenuItem(text = { Text("Remove from To ship") }, onClick = {
-                                            rowMenu = false
-                                            shop.diasplits.lister.Shipping.remove(store, t.soldAt, t.itemId)
-                                        })
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = if (photo != null) 62.dp else 0.dp)) {
+                                    Pill(if (t.packed) "Packed ✓" else "Packed", t.packed) {
+                                        shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(packed = !it.packed) }
+                                    }
+                                    Pill("Shipped", false) {
+                                        shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(shipped = true) }
                                     }
                                 }
                             }
