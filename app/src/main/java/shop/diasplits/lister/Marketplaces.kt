@@ -129,7 +129,22 @@ object Marketplaces {
     }
 
     /** Depop's own API with your login (most reliable for Depop). */
+    /** Depop's remaining quantity for a listing, from its own API (null if unknown). Set by the last check. */
+    @Volatile var lastDepopQty: Int? = null
+
+    private fun depopQty(o: JSONObject): Int? {
+        for (k in listOf("quantity", "available_quantity", "availableQuantity", "stock")) if (o.has(k) && !o.isNull(k)) return o.optInt(k)
+        val sizes = o.optJSONArray("sizes") ?: o.optJSONArray("variants")
+        if (sizes != null && sizes.length() > 0) {
+            var sum = 0; var any = false
+            for (i in 0 until sizes.length()) { val s = sizes.optJSONObject(i) ?: continue; if (s.has("quantity")) { sum += s.optInt("quantity"); any = true } }
+            if (any) return sum
+        }
+        return null
+    }
+
     private suspend fun depopApi(id: String): SoldCheck {
+        lastDepopQty = null
         val token = cookieValue(cookies(Platform.DEPOP.home), "access_token")
         if (token.isBlank()) return SoldCheck.UNKNOWN
         for (u in listOf("https://webapi.depop.com/api/v2/products/$id/", "https://webapi.depop.com/api/v1/products/$id/")) {
@@ -142,6 +157,7 @@ object Marketplaces {
             if (code !in 200..299) continue
             val o = runCatching { JSONObject(body) }.getOrNull() ?: continue
             val st = o.optString("status").lowercase()
+            lastDepopQty = depopQty(o)
             if (o.optBoolean("sold") || o.optBoolean("isSold") || st == "sold" || st == "purchased") return SoldCheck.SOLD
             if (st.contains("onsale") || st.contains("on_sale") || st == "active" || o.has("sold")) return SoldCheck.ACTIVE
         }
@@ -325,7 +341,8 @@ object Marketplaces {
 (function(){
   if (window.__dlRunning) return; window.__dlRunning = true;
   var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}, sku: $sku,
-              cond: $cond, brand: $brand, ship: $ship, depop: ${p == Platform.DEPOP}};
+              cond: $cond, brand: $brand, ship: $ship, depop: ${p == Platform.DEPOP},
+              qty: ${if (p == Platform.DEPOP && item.quantity > 1) "\"${item.quantity}\"" else "\"\""}};
   // Photos are added once per page, even if this script runs again.
   var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0 || !!window.__dlPhotosDone};
   function setVal(el, v){
@@ -554,6 +571,11 @@ object Marketplaces {
             var s2 = control(/\bsku\b/) || find('input', /\bsku\b/);
             if (s2 && s2.tagName === 'INPUT' && setVal(s2, data.sku)) { ok.sku = true; window.__dlSkuDone = true; DiaLister.log('SKU set'); }
             else if (pass === 3) DiaLister.log('SKU: field not found');
+          }
+          if (!ok.qty && data.qty) {
+            var q = control(/quantity|how many|\bqty\b/) || find('input', /quantity|\bqty\b/);
+            if (q && q.tagName === 'INPUT' && setVal(q, data.qty)) { ok.qty = true; DiaLister.log('Quantity set to ' + data.qty); }
+            else if (pass === 3) DiaLister.log('Quantity: field not found (set it to ' + data.qty + ' on Depop)');
           }
         }
         if ((ok.cond || !data.cond.length) && (!data.depop || ((ok.brand || !data.brand) && (ok.ship || !data.ship) && (ok.sku || !data.sku)))) break;

@@ -98,6 +98,9 @@ object SyncEngine {
         val store = Store.get(ctx)
         val log = mutableListOf<String>()
         catchUpOffline(ctx, log)
+        // Depop listings with a quantity stay live: clear old "relist on Depop" prompts.
+        store.items.value.filter { !it.sold && it.quantity > 0 && it.listing(Platform.DEPOP).state == ListingState.SOLD && it.listing(Platform.DEPOP).let { l -> l.url.isNotBlank() || l.listingId.isNotBlank() } }
+            .forEach { i -> store.update(i.id) { it.withListing(Platform.DEPOP, it.listing(Platform.DEPOP).copy(state = ListingState.LISTED, message = "")) } }
         withContext(Dispatchers.IO) { runCatching { Offline.flushDiscord(ctx) } }
         val active = store.items.value.filter { !it.sold }
         val events = mutableListOf<SaleEvent>()
@@ -161,6 +164,20 @@ object SyncEngine {
                 if (l.state != ListingState.LISTED || (l.url.isBlank() && l.listingId.isBlank())) continue
                 val r = try { Marketplaces.checkSold(ctx, p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }
                 if (r == SoldCheck.UNKNOWN) unknown++
+                if (p == Platform.DEPOP) {
+                    // Depop listings can have a quantity: each drop in Depop's count is a sale there.
+                    val key = "depop_qty_" + item.id
+                    val now = Marketplaces.lastDepopQty
+                    val before = store.long(key, -1L).toInt()
+                    if (r == SoldCheck.SOLD) {
+                        events += SaleEvent(item.id, p, if (before > 0) before else 1)
+                        store.setLong(key, 0)
+                    } else if (now != null) {
+                        if (before > now) events += SaleEvent(item.id, p, before - now)
+                        store.setLong(key, now.toLong())
+                    }
+                    continue
+                }
                 if (r == SoldCheck.SOLD) events += SaleEvent(item.id, p, 1)
             }
         }
@@ -287,8 +304,9 @@ object SyncEngine {
         if (remaining > 0) {
             var item = store.update(id) {
                 var next = it.copy(quantity = remaining, soldCount = it.soldCount + units, soldPrice = soldPriceNow)
-                if (soldOn != null && soldOn.isMarketplace) {
-                    // Marketplace listings are single items: that one is finished, so it can be posted again.
+                if (soldOn != null && soldOn.isMarketplace && soldOn != Platform.DEPOP) {
+                    // Mercari/Vinted listings are single items: that one is finished, so it can be posted again.
+                    // (Depop listings have a quantity, so they stay up.)
                     next = next.withListing(
                         soldOn, it.listing(soldOn).copy(state = ListingState.SOLD, message = "Sold one — relist to sell another"),
                     )
@@ -311,12 +329,13 @@ object SyncEngine {
                 shop.diasplits.lister.ui.Celebrate.fire(ctx, "Sold on ${soldOn.label}! ✿")
             }
             DiaWidget.refresh(ctx)
-            val title = if (soldOn != null && soldOn.isMarketplace) "Relist on ${soldOn.label}: ${item.title.take(40)}"
+            val title = if (soldOn != null && soldOn.isMarketplace && soldOn != Platform.DEPOP) "Relist on ${soldOn.label}: ${item.title.take(40)}"
                 else "Sold $units $where: ${item.title.take(40)}"
             val text = buildString {
                 append("$remaining left, still listed everywhere else.")
                 append(shopNote)
-                if (soldOn != null && soldOn.isMarketplace) append(" Tap to relist it on ${soldOn.label}.")
+                if (soldOn != null && soldOn.isMarketplace && soldOn != Platform.DEPOP) append(" Tap to relist it on ${soldOn.label}.")
+                if (soldOn == Platform.DEPOP) append(" Still live on Depop.")
             }
             Notifier.notify(ctx, (id + System.currentTimeMillis()).hashCode(), title, text, null, id)
             return "$title — $text"

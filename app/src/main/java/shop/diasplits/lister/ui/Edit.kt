@@ -486,7 +486,7 @@ fun EditScreen(
             }
             if (!item.sold && (qty.toIntOrNull() ?: 1) > 1) {
                 Text(
-                    "Stays up everywhere until all of them sell. On Mercari, Depop and Vinted each listing sells once, so post it there again after a sale.",
+                    "Stays up everywhere until all of them sell. Depop gets the quantity too. On Mercari and Vinted each listing sells once, so post it there again after a sale.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
