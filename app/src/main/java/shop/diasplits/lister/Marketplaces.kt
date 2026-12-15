@@ -185,6 +185,54 @@ object Marketplaces {
         }
     }
 
+    /** One of your Vinted items, from your own wardrobe. */
+    data class VintedItem(val id: String, val title: String, val url: String, val sold: Boolean)
+
+    private const val VINTED_JS = """
+        async function(){
+          var j = async function(u){ var r = await fetch(u, {credentials: 'include', headers: {'Accept': 'application/json'}}); if(!r.ok) throw ('http ' + r.status + ' ' + u); return r.json(); };
+          var me = await j('/api/v2/users/current');
+          var uid = me && me.user && me.user.id; if(!uid) return JSON.stringify({err: 'not logged in'});
+          var out = [];
+          for (var p = 1; p <= 6; p++) {
+            var r = await j('/api/v2/wardrobe/' + uid + '/items?page=' + p + '&per_page=96&order=newest');
+            var its = r.items || [];
+            its.forEach(function(i){
+              var st = String(i.status || '') + ' ' + String(i.item_closing_action || '');
+              out.push({id: String(i.id), title: i.title || '', url: i.url || i.path || '',
+                        sold: !!(i.is_sold || i.is_closed) || /sold/i.test(st)});
+            });
+            if (its.length < 96) break;
+          }
+          return JSON.stringify({items: out});
+        }
+    """
+
+    /** Your Vinted items with sold/not sold, read inside Vinted with your login. Null if it couldn't be read. */
+    suspend fun vintedWardrobe(ctx: Context): List<VintedItem>? {
+        val raw = PageReader.evalAsync(ctx, "https://www.vinted.com/", VINTED_JS) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val a = o.optJSONArray("items") ?: return null
+        return (0 until a.length()).map { i ->
+            val x = a.getJSONObject(i)
+            val url = x.optString("url").let { if (it.startsWith("/")) "https://www.vinted.com$it" else it }
+            VintedItem(x.optString("id"), x.optString("title"), url, x.optBoolean("sold"))
+        }
+    }
+
+    private fun normTitle(s: String) = s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /** Finds which Vinted item is this listing, by title (for listings posted without the app catching the link). */
+    fun matchVinted(item: Item, wardrobe: List<VintedItem>): VintedItem? {
+        val t = normTitle(item.title)
+        if (t.length < 8) return null
+        val hits = wardrobe.filter { w ->
+            val v = normTitle(w.title)
+            v.isNotBlank() && (v == t || (v.length >= 15 && t.startsWith(v)) || (t.length >= 15 && v.startsWith(t)))
+        }
+        return hits.singleOrNull() ?: hits.firstOrNull { !it.sold }?.takeIf { hits.count { h -> !h.sold } == 1 }
+    }
+
     /** Tries to take a listing down using your session. Returns false if it couldn't (you'll get a notification). */
     suspend fun autoDelist(p: Platform, l: PlatformListing): Boolean {
         val id = l.listingId.ifBlank { parseListing(p, l.url) ?: return false }

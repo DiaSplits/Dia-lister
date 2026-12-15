@@ -126,10 +126,37 @@ object SyncEngine {
             }
         }
 
+        // 2a. Vinted: read your whole wardrobe at once. Also links up listings the app didn't get a link for
+        //     (e.g. drafts you finished in the Vinted app).
+        var vintedDone = false
+        val vintedActive = active.filter { it.listing(Platform.VINTED).state in setOf(ListingState.LISTED, ListingState.POSTING, ListingState.ERROR) }
+        if (vintedActive.isNotEmpty() && store.bool(K.connected(Platform.VINTED), false)) {
+            val wardrobe = runCatching { Marketplaces.vintedWardrobe(ctx) }.getOrNull()
+            if (wardrobe != null) {
+                vintedDone = true
+                var linked = 0
+                for (item in vintedActive) {
+                    val l = item.listing(Platform.VINTED)
+                    val id = l.listingId.ifBlank { Marketplaces.parseListing(Platform.VINTED, l.url).orEmpty() }
+                    val w = (if (id.isNotBlank()) wardrobe.firstOrNull { it.id == id } else null) ?: Marketplaces.matchVinted(item, wardrobe)
+                    if (w == null) continue
+                    if (id != w.id || l.state != ListingState.LISTED) {
+                        store.update(item.id) {
+                            it.withListing(Platform.VINTED, l.copy(state = ListingState.LISTED, listingId = w.id, url = w.url.ifBlank { l.url }, message = ""))
+                        }
+                        linked++
+                    }
+                    if (w.sold) events += SaleEvent(item.id, Platform.VINTED, 1)
+                }
+                if (linked > 0) log += "Linked $linked Vinted listing(s)."
+            }
+        }
+
         // 2. Marketplace listings (reads each listing page). Each listing there is one unit.
         var unknown = 0
         for (item in active) {
             for (p in listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED)) {
+                if (p == Platform.VINTED && vintedDone) continue
                 val l = item.listing(p)
                 if (l.state != ListingState.LISTED || (l.url.isBlank() && l.listingId.isBlank())) continue
                 val r = try { Marketplaces.checkSold(ctx, p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }
