@@ -19,10 +19,12 @@ android {
     // A fixed personal key, so each new build installs over the old one and keeps your data.
     signingConfigs {
         create("personal") {
+            // Key file + password come from the build's encrypted secrets.
+            val pw = System.getenv("SIGNING_PASSWORD")?.takeIf { it.isNotBlank() } ?: "dialister"
             storeFile = file("personal.keystore")
-            storePassword = "dialister"
+            storePassword = pw
             keyAlias = "dialister"
-            keyPassword = "dialister"
+            keyPassword = pw
         }
     }
 
