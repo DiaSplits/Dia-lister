@@ -379,6 +379,12 @@ object SyncEngine {
         val store = Store.get(ctx)
         val before = store.get(id) ?: return ""
         val where = soldOn?.label ?: "in person"
+        // Keep every sale for the insights page and weekly summary.
+        runCatching {
+            val each = price.toDoubleOrNull() ?: before.price.toDoubleOrNull() ?: 0.0
+            Ledger.add(ctx, LedgerEntry(id, before.title, if (soldOn == null) "Market" else if (soldOn == Platform.WIX) "Website" else soldOn.label,
+                units.coerceAtLeast(1), Math.round(each * 100), System.currentTimeMillis(), before.createdAt))
+        }
 
         // Already sold out — this is an extra sale. Record it and warn.
         if (before.sold) {

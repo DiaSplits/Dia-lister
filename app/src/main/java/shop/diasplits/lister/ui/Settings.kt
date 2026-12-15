@@ -76,6 +76,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
     var dOnline by remember { mutableStateOf(store.bool(K.DISCORD_ONLINE, true)) }
     var dRecap by remember { mutableStateOf(store.bool(K.DISCORD_RECAP, true)) }
     var dReport by remember { mutableStateOf(store.bool(K.DISCORD_REPORT, true)) }
+    var dWeekly by remember { mutableStateOf(store.bool(K.DISCORD_WEEKLY, true)) }
     var dMsg by remember { mutableStateOf<String?>(null) }
     var foundUpdate by remember { mutableStateOf<shop.diasplits.lister.Updater.Update?>(null) }
     var reader by remember { mutableStateOf(store.str(K.READER)) }
@@ -120,7 +121,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
         store.setStr(K.DISCORD_TOKEN, dToken.trim())
         store.setStr(K.DISCORD_GUILD, dGuild.trim())
         store.setBool(K.DISCORD_LIVE, dLive); store.setBool(K.DISCORD_ONLINE, dOnline)
-        store.setBool(K.DISCORD_RECAP, dRecap); store.setBool(K.DISCORD_REPORT, dReport)
+        store.setBool(K.DISCORD_RECAP, dRecap); store.setBool(K.DISCORD_REPORT, dReport); store.setBool(K.DISCORD_WEEKLY, dWeekly)
         store.setStr(K.READER, reader.trim())
         store.setStr(K.SALES_TAX, salesTax.trim())
         store.setStr(K.EBAY_ID, ebayId.trim())
@@ -299,6 +300,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             Toggle("Online sales and alerts in #dialister", dOnline) { dOnline = it }
             Toggle("Daily recap after each show day", dRecap) { dRecap = it }
             Toggle("Show report when a show ends", dReport) { dReport = it }
+            Toggle("Weekly summary every Friday", dWeekly) { dWeekly = it }
             OutlinedButton(
                 onClick = {
                     saveAll()

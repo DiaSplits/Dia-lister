@@ -219,10 +219,53 @@ object DiscordFeed {
         s.setStr(key, l.joinToString(","))
     }
 
+    /** Fridays (from 9 AM): a summary of the week in #dialister. */
+    fun weekly(ctx: Context) {
+        val s = Store.get(ctx)
+        if (!Discord.configured(s) || !s.bool(K.DISCORD_WEEKLY, true)) return
+        val cal = Calendar.getInstance()
+        if (cal.get(Calendar.DAY_OF_WEEK) != Calendar.FRIDAY || cal.get(Calendar.HOUR_OF_DAY) < 9) return
+        val week = "${cal.get(Calendar.YEAR)}-${cal.get(Calendar.WEEK_OF_YEAR)}"
+        if (s.str("discord_weekly_done") == week) return
+        val since = System.currentTimeMillis() - 7L * 86_400_000
+        val sales = Ledger.load(ctx).filter { it.time >= since }
+        val t = StringBuilder("🌸 **Weekly summary** · week ending ${EventStore.dayLabel(System.currentTimeMillis())}\n")
+        val total = sales.sumOf { it.priceCents * it.units }
+        t.append("\n💸 **Sold ${money(total)}** · ${sales.sumOf { it.units }} items\n")
+        sales.groupBy { it.channel }.toList().sortedByDescending { (_, l) -> l.sumOf { it.priceCents * it.units } }.forEach { (ch, l) ->
+            t.append("• $ch: ${money(l.sumOf { it.priceCents * it.units })} (${l.sumOf { it.units }})\n")
+        }
+        val top = sales.groupBy { it.title }.toList().sortedByDescending { (_, l) -> l.sumOf { it.units } }.take(5)
+        if (top.isNotEmpty()) {
+            t.append("\n**Top sellers**\n")
+            top.forEachIndexed { i, (title, l) -> t.append("${i + 1}. ${title.take(60)} ×${l.sumOf { it.units }}\n") }
+        }
+        Revenue.load(ctx).takeIf { it.isNotEmpty() }?.let { m ->
+            val pend = m.filter { it.pendingCents > 0 }.sumOf { it.pendingCents }
+            val ready = m.filter { it.availableCents > 0 }.sumOf { it.availableCents }
+            t.append("\n💰 **Money:** ${money(pend)} on its way · ${money(ready)} ready to withdraw\n")
+        }
+        val ships = Shipping.open(s)
+        if (ships.isNotEmpty()) t.append("📦 **To ship:** ${ships.size} (${ships.take(3).joinToString { it.name.take(30) }})\n")
+        val supply = SupplyStore.get(ctx).lines.value.filter { it.status != "arrived" }
+        val thisM = SupplyStore.thisMonth(); val nextM = SupplyStore.nextMonth()
+        val soon = supply.filter { it.month == thisM || it.month == nextM }
+        if (soon.isNotEmpty()) t.append("🚚 **UNiTY arriving soon:** ${soon.sumOf { it.qty }} items (${SupplyStore.monthLabel(thisM)} / ${SupplyStore.monthLabel(nextM)})\n")
+        val days = s.str(K.STALE_DAYS).toIntOrNull() ?: 30
+        val old = s.items.value.filter { !it.sold && days > 0 && it.ageDays >= days }.sortedByDescending { it.ageDays }
+        if (old.isNotEmpty()) {
+            t.append("\n🕰️ **Old listings to refresh** (${old.size}):\n")
+            old.take(5).forEach { t.append("• ${it.title.take(50)} · ${it.ageDays}d · $${it.price}\n") }
+        }
+        Discord.post(s, Discord.generalChannel(s), t.toString())
+        s.setStr("discord_weekly_done", week)
+    }
+
     /** Posts recaps for finished days and reports for finished shows. Called by the hourly check. */
     fun automatic(ctx: Context) {
         val s = Store.get(ctx)
         if (!Discord.configured(s)) return
+        runCatching { weekly(ctx) }
         val es = EventStore.get(ctx)
         val today = EventStore.today()
         val now = System.currentTimeMillis()

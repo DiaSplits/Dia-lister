@@ -59,6 +59,7 @@ object K {
     const val DISCORD_ONLINE = "discord_online_alerts"
     const val DISCORD_RECAP = "discord_daily_recap"
     const val DISCORD_REPORT = "discord_show_report"
+    const val DISCORD_WEEKLY = "discord_weekly"
     const val DISCORD_RECAPPED = "discord_recapped"
     const val DISCORD_REPORTED = "discord_reported"
     const val SALES_TAX = "sales_tax_percent"

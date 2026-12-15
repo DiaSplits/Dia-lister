@@ -91,7 +91,7 @@ import java.io.File
 @Composable
 fun InventoryScreen(
     store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit,
-    onCheckout: () -> Unit = {}, onEvents: () -> Unit = {}, onIncoming: () -> Unit = {}, onRevenue: () -> Unit = {},
+    onCheckout: () -> Unit = {}, onEvents: () -> Unit = {}, onIncoming: () -> Unit = {}, onRevenue: () -> Unit = {}, onInsights: () -> Unit = {},
 ) {
     val allItems by store.items.collectAsState()
     val ctx = LocalContext.current
@@ -267,6 +267,7 @@ fun InventoryScreen(
                         Text("›", style = MaterialTheme.typography.headlineMedium)
                     }
                 }
+                androidx.compose.material3.TextButton(onClick = onInsights, modifier = Modifier.fillMaxWidth()) { Text("📊 Sales insights: what sells best") }
             }
 
             // On the way (UNiTY orders)

@@ -359,9 +359,28 @@ fun EditScreen(
                                             if (shop.diasplits.lister.StripeSync.configured(store)) runCatching { shop.diasplits.lister.StripeSync.syncItem(store, it2) }
                                             when (okWix) { true -> "Website price updated. "; false -> "Couldn't update the website price. "; null -> "" }
                                         }
-                                        info = msg + "Change it on Mercari/Depop/Vinted too (Find listing below)."
+                                        info = msg + "New price copied: tap a button below to change it on each site."
                                     }
                                 }, modifier = Modifier.weight(1f)) { Text("−$pct% → $${"%.0f".format(next)}") }
+                            }
+                        }
+                        // One tap to each marketplace listing, with the new price on the clipboard to paste.
+                        val live = listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED).filter { p ->
+                            saved.listing(p).let { l -> l.state == ListingState.LISTED && (l.url.isNotBlank() || l.listingId.isNotBlank()) }
+                        }
+                        if (live.isNotEmpty()) {
+                            Text("Change the price on:", style = MaterialTheme.typography.labelMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                live.forEach { p ->
+                                    OutlinedButton(onClick = {
+                                        val l = saved.listing(p)
+                                        val url = l.url.ifBlank { shop.diasplits.lister.Marketplaces.canonicalUrl(p, l.listingId) }
+                                        val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("price", price))
+                                        android.widget.Toast.makeText(ctx, "$$price copied. Tap Edit on the listing and paste it.", android.widget.Toast.LENGTH_LONG).show()
+                                        onOpenWeb(p, url, itemId)
+                                    }, modifier = Modifier.weight(1f)) { Text(p.label, maxLines = 1) }
+                                }
                             }
                         }
                     }
