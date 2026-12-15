@@ -57,13 +57,19 @@ data class SupplyLine(
 }
 
 /** A shipment invoice from Unity: which lines it held and its tariff + shipping. */
-data class SupplyShipment(val id: String, val date: Long, val tariffCents: Long, val shippingCents: Long, val tracking: String, val keys: List<String>) {
+data class SupplyShipment(
+    val id: String, val date: Long, val tariffCents: Long, val shippingCents: Long, val tracking: String, val keys: List<String>,
+    val label: String = "",
+    /** Paid and in your hands. Only then do its items count as arrived. */
+    val received: Boolean = false,
+) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("date", date).put("tariffCents", tariffCents)
-        .put("shippingCents", shippingCents).put("tracking", tracking).put("keys", JSONArray(keys))
+        .put("shippingCents", shippingCents).put("tracking", tracking).put("keys", JSONArray(keys)).put("label", label).put("received", received)
     companion object {
         fun fromJson(o: JSONObject) = SupplyShipment(
             o.optString("id"), o.optLong("date"), o.optLong("tariffCents"), o.optLong("shippingCents"), o.optString("tracking"),
             o.optJSONArray("keys")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            o.optString("label"), o.optBoolean("received", true),
         )
     }
 }

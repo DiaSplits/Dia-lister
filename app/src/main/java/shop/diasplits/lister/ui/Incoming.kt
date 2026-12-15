@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,15 +98,23 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
         }
     }
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let { readInvoice(it) } }
+    var fileShipments by remember { mutableStateOf<List<Unity.FileShipment>?>(null) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        u?.let { msg = null; fileShipments = runCatching { Unity.readInvoicesFile(ctx, it) }.getOrElse { e -> msg = e.message; null } }
+    }
+    val shipments by ss.shipments.collectAsState()
     LaunchedEffect(IncomingShare.pendingInvoice) {
         IncomingShare.pendingInvoice?.let { u -> IncomingShare.pendingInvoice = null; readInvoice(u) }
     }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { r ->
         val code = r.contents?.filter { it.isDigit() } ?: return@rememberLauncherForActivityResult
-        val hit = lines.filter { it.status != "arrived" && (it.sku == code || it.sku.trimStart('0') == code.trimStart('0')) }.minByOrNull { it.orderDate }
-        msg = if (hit == null) "No open order line has barcode $code." else {
-            ss.update(hit.key) { it.copy(status = "arrived", arrivedQty = it.qty) }
-            "✓ Checked in ${hit.qty}× ${hit.name.removeSuffix(" Pre Order")}"
+        val hits = lines.filter { it.sku == code || it.sku.trimStart('0') == code.trimStart('0') }
+        msg = if (hits.isEmpty()) "No UNiTY order has barcode $code." else hits.joinToString("\n") { h ->
+            "${h.qty}× ${h.name.removeSuffix(" Pre Order")}: " + when (h.status) {
+                "arrived" -> "✓ on a paid invoice, received"
+                "shipped" -> "invoiced, waiting for payment / pickup"
+                else -> "ordered, not invoiced yet"
+            }
         }
     }
 
@@ -193,8 +204,11 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                             OutlinedButton(onClick = { pickPdf.launch(arrayOf("application/pdf")) }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) {
                                 Text("Add shipment invoice (PDF)")
                             }
+                            OutlinedButton(onClick = { pickFile.launch(arrayOf("application/json", "text/plain", "*/*")) }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) {
+                                Text("Import invoices file")
+                            }
                             Text(
-                                "Tip: in Gmail, open a \"Ready for Shipment\" email, tap the invoice PDF → Share → DiaLister. The tariff + shipping get split over those items by price.",
+                                "Only items on a UNiTY invoice you've paid and picked up count as arrived. In Gmail, open the \"Your Orders has been invoiced\" email, tap the PDF → Share → DiaLister, then tap Paid & picked up below once you have it.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Row {
@@ -236,19 +250,29 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                 }
             }
 
+            if (shipments.isNotEmpty()) item {
+                Text("Invoices", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shipments.sortedByDescending { it.date }.take(if (showArrived) 50 else 4).forEach { sh ->
+                        val its = lines.filter { it.shipment == sh.id }
+                        Surface(color = if (sh.received) MaterialTheme.colorScheme.surfaceContainerHighest else Color(0xFFFFF0B3), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(sh.label.ifBlank { "Invoice" }, fontWeight = FontWeight.SemiBold, color = if (sh.received) Color.Unspecified else Color(0xFF5C3A00))
+                                    Text("${its.sumOf { it.arrivedQty.takeIf { q -> q > 0 } ?: it.qty }} items · " + if (sh.received) "✓ paid & picked up" else "invoiced, not received yet",
+                                        style = MaterialTheme.typography.labelSmall, color = if (sh.received) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF7A4B00))
+                                }
+                                TextButton(onClick = { Unity.setReceived(ctx, sh.id, !sh.received) }) { Text(if (sh.received) "Undo" else "Paid & picked up") }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (needGroups.isNotEmpty()) {
                 item {
                     Text("Needs a month (${needGroups.size})", style = MaterialTheme.typography.titleMedium)
                     Text("UNiTY's page for these is gone. Set the month once per group; items from the same release are grouped together.", style = MaterialTheme.typography.bodySmall)
-                    val oldCount = needMonth.count { System.currentTimeMillis() - it.orderDate > 180L * 86_400_000 }
-                    if (oldCount > 0) OutlinedButton(
-                        onClick = {
-                            val cutoff = System.currentTimeMillis() - 180L * 86_400_000
-                            ss.updateAll { l -> if (l.status != "arrived" && l.month.isBlank() && l.orderDate in 1 until cutoff) l.copy(status = "arrived", arrivedQty = l.qty) else l }
-                            msg = "Marked $oldCount item(s) from orders over 6 months old as arrived."
-                        },
-                        enabled = busy == null, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    ) { Text("Already have these? Mark $oldCount from orders 6+ months old as arrived") }
                     OutlinedButton(
                         onClick = {
                             busy = "Searching online…"; msg = null
@@ -293,9 +317,9 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                         )
                         Text("$units items · ${EventStore.money(cost)}", style = MaterialTheme.typography.bodySmall)
                     }
-                    if (month < now) Text("Past the estimate: scan these in when they arrive, or tap Arrived.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (month < now) Text("Past the estimate: these count as arrived once they're on an invoice you've paid and picked up.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                items(ls, key = { it.key }) { l -> LineCard(l, onArrived = { ss.update(l.key) { it.copy(status = "arrived", arrivedQty = it.qty) } }, onList = { makeListing(l) }, onSetMonth = { setMonthFor = listOf(l) }) }
+                items(ls, key = { it.key }) { l -> LineCard(l, onArrived = null, onList = { makeListing(l) }, onSetMonth = { setMonthFor = listOf(l) }) }
             }
 
             if (arrived.isNotEmpty()) {
@@ -307,6 +331,41 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                 }
             }
         }
+    }
+
+    fileShipments?.let { list ->
+        val chosen = remember(list) { androidx.compose.runtime.mutableStateListOf<String>().apply { addAll(list.filter { it.paid }.map { it.id }) } }
+        var undo by remember(list) { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { fileShipments = null },
+            title = { Text("Import ${list.size} invoices") },
+            text = {
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Ticked = paid and picked up, so those items count as arrived. Unticked ones are saved as invoiced only.", style = MaterialTheme.typography.bodySmall)
+                    list.forEach { f ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.Checkbox(f.id in chosen, { on -> if (on) chosen.add(f.id) else chosen.remove(f.id) })
+                            Column {
+                                Text(f.label, fontWeight = FontWeight.SemiBold)
+                                Text("${f.lines.sumOf { it.qty }} items" + (if (f.note.isNotBlank()) " · ${f.note}" else ""), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(undo, { undo = it })
+                        Text("Also put back items marked arrived without an invoice", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val l = list; val c = chosen.toSet(); val u = undo
+                    fileShipments = null
+                    msg = runCatching { Unity.importInvoices(ctx, l, c, u) }.getOrElse { "Import failed: ${it.message}" }
+                }) { Text("Import") }
+            },
+            dismissButton = { TextButton(onClick = { fileShipments = null }) { Text("Cancel") } },
+        )
     }
 
     if (editTariff) AlertDialog(

@@ -455,34 +455,106 @@ object Unity {
         val out = JSONObject(Gemini.generate(store, parts, json = true, maxTokens = 4096))
         val tariff = Math.round(out.optDouble("tariff", 0.0) * 100)
         val ship = Math.round(out.optDouble("shipping", 0.0) * 100)
-        val extra = tariff + ship
-        val ss = SupplyStore.get(ctx)
-        fun norm(n: String) = n.trim().trimStart('0')
-        val pairs = mutableListOf<Pair<SupplyLine, Int>>() // line, units in this shipment
+        val lines = mutableListOf<InvLine>()
         val orders = out.optJSONArray("orders") ?: JSONArray()
         for (i in 0 until orders.length()) {
-            val o = orders.getJSONObject(i)
-            val no = norm(o.optString("order"))
-            val mine = ss.lines.value.filter { norm(it.orderNo) == no }
-            if (mine.isEmpty()) continue
-            val ls = o.optJSONArray("lines")
-            if (ls == null || ls.length() == 0) { mine.forEach { pairs += it to it.qty }; continue }
+            val ls = orders.getJSONObject(i).optJSONArray("lines") ?: continue
             for (j in 0 until ls.length()) {
                 val l = ls.getJSONObject(j)
-                val hit = mine.firstOrNull { it.sku == l.optString("sku").filter { c -> c.isDigit() } } ?: continue
-                pairs += hit to (l.optInt("qty").takeIf { it > 0 } ?: hit.qty)
+                val sku = l.optString("sku").filter { it.isDigit() }
+                if (sku.isNotBlank()) lines += InvLine(sku, l.optInt("qty", 1), Math.round(l.optDouble("price", 0.0) * 100))
             }
         }
-        if (pairs.isEmpty()) throw Exception("Couldn't match this invoice to any imported orders. Sync your UNiTY orders first.")
-        val value = pairs.sumOf { (l, q) -> l.unitCents * q }.coerceAtLeast(1)
         val id = "inv-" + System.currentTimeMillis()
-        for ((l, q) in pairs) {
-            val share = extra * (l.unitCents * q) / value
-            val landed = l.unitCents + if (q > 0) share / q else 0
-            ss.update(l.key) { it.copy(status = if (it.status == "arrived") "arrived" else "shipped", landedCents = landed, shipment = id) }
+        val (units, missed) = allocate(ctx, id, System.currentTimeMillis(), tariff, ship, lines, received = false,
+            label = "Invoice " + java.text.SimpleDateFormat("MMM d, yyyy", Locale.US).format(java.util.Date()), tracking = out.optString("tracking"))
+        if (units == 0) throw Exception("Couldn't match this invoice's items to your imported orders. Sync your UNiTY orders first.")
+        return "Invoice added: $units item(s), tariff ${EventStore.money(tariff)} + shipping ${EventStore.money(ship)} split by price." +
+            (if (missed > 0) " $missed line(s) weren't in your imported orders." else "") +
+            " Tap Paid & picked up on it once you have it."
+    }
+
+    data class InvLine(val sku: String, val qty: Int, val priceCents: Long)
+
+    /**
+     * Puts an invoice's items on your order lines, matched by barcode (UNiTY's invoice order numbers differ from the website's),
+     * oldest order first, and spreads tariff + shipping over them by price.
+     * Items count as arrived only when [received] (paid and picked up). Returns units matched and lines not found.
+     */
+    fun allocate(ctx: Context, id: String, date: Long, tariffCents: Long, shippingCents: Long, lines: List<InvLine>,
+                 received: Boolean, label: String, tracking: String = ""): Pair<Int, Int> {
+        val ss = SupplyStore.get(ctx)
+        val taken = mutableListOf<Pair<SupplyLine, Int>>()
+        var missed = 0
+        for (il in lines) {
+            var left = il.qty
+            val cands = ss.lines.value.filter { l ->
+                l.shipment.isBlank() && l.sku.trimStart('0') == il.sku.trimStart('0') && taken.none { it.first.key == l.key }
+            }.sortedBy { it.orderDate }
+            for (c in cands) { if (left <= 0) break; val q = minOf(left, c.qty); taken += c to q; left -= q }
+            if (taken.none { it.first.sku.trimStart('0') == il.sku.trimStart('0') }) missed++
         }
-        ss.addShipment(SupplyShipment(id, System.currentTimeMillis(), tariff, ship, out.optString("tracking"), pairs.map { it.first.key }))
-        return "Shipment added: ${pairs.size} item line(s). Tariff ${EventStore.money(tariff)} + shipping ${EventStore.money(ship)} split by price."
+        val value = taken.sumOf { (l, q) -> l.unitCents * q }.coerceAtLeast(1)
+        val extra = tariffCents + shippingCents
+        for ((l, q) in taken) {
+            val landed = l.unitCents + (extra * l.unitCents / value)
+            ss.update(l.key) { it.copy(shipment = id, landedCents = landed, arrivedQty = q, status = if (received) "arrived" else "shipped") }
+        }
+        if (taken.isNotEmpty()) ss.addShipment(SupplyShipment(id, date, tariffCents, shippingCents, tracking, taken.map { it.first.key }, label, received))
+        return taken.sumOf { it.second } to missed
+    }
+
+    /** Paid and picked up (or not): flips that shipment's items to arrived / back to invoiced. */
+    fun setReceived(ctx: Context, shipmentId: String, received: Boolean) {
+        val ss = SupplyStore.get(ctx)
+        val sh = ss.shipments.value.firstOrNull { it.id == shipmentId } ?: return
+        ss.addShipment(sh.copy(received = received))
+        ss.updateAll { l -> if (l.shipment == shipmentId) l.copy(status = if (received) "arrived" else "shipped") else l }
+        ActivityLog.add("unity", "${sh.label.ifBlank { "Shipment" }}: " + if (received) "paid & picked up" else "not received yet")
+    }
+
+    /** The invoices file made from your Gmail: one entry per shipment, with whether UNiTY showed it as paid. */
+    data class FileShipment(val id: String, val date: String, val label: String, val paid: Boolean, val note: String,
+                            val tariffCents: Long, val shippingCents: Long, val lines: List<InvLine>)
+
+    fun readInvoicesFile(ctx: Context, uri: Uri): List<FileShipment> {
+        val txt = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: throw Exception("Couldn't open that file.")
+        val o = JSONObject(txt)
+        if (o.optString("type") != "dialister_unity_invoices") throw Exception("That isn't a DiaLister invoices file.")
+        val a = o.optJSONArray("shipments") ?: JSONArray()
+        return (0 until a.length()).map { i ->
+            val s = a.getJSONObject(i)
+            val ls = s.optJSONArray("lines") ?: JSONArray()
+            FileShipment(
+                s.optString("id"), s.optString("date"), s.optString("label"), s.optBoolean("paid", true), s.optString("note"),
+                Math.round(s.optDouble("tariff", 0.0) * 100), Math.round(s.optDouble("shipping", 0.0) * 100),
+                (0 until ls.length()).map { j -> ls.getJSONObject(j).let { l -> InvLine(l.optString("sku"), l.optInt("qty", 1), Math.round(l.optDouble("price", 0.0) * 100)) } },
+            )
+        }
+    }
+
+    /**
+     * Imports the chosen shipments. [undoUninvoiced]: items marked arrived without any invoice go back to "ordered"
+     * (unless you already made a listing from them).
+     */
+    fun importInvoices(ctx: Context, list: List<FileShipment>, receivedIds: Set<String>, undoUninvoiced: Boolean): String {
+        val ss = SupplyStore.get(ctx)
+        var undone = 0
+        if (undoUninvoiced) ss.updateAll { l ->
+            if (l.status == "arrived" && l.shipment.isBlank() && l.itemId.isBlank()) { undone++; l.copy(status = "ordered", arrivedQty = 0) } else l
+        }
+        var units = 0; var missed = 0; var skipped = 0
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        for (fs in list.sortedBy { it.date }) {
+            if (ss.shipments.value.any { it.id == fs.id }) { skipped++; continue }
+            val (u, m) = allocate(ctx, fs.id, runCatching { fmt.parse(fs.date)!!.time }.getOrDefault(0L), fs.tariffCents, fs.shippingCents,
+                fs.lines, received = fs.id in receivedIds, label = fs.label)
+            units += u; missed += m
+        }
+        return ("Matched $units item(s) from your invoices." +
+            (if (undone > 0) " Put $undone item line(s) without an invoice back to ordered." else "") +
+            (if (missed > 0) " $missed invoice line(s) were from orders not in the app (older ones)." else "") +
+            (if (skipped > 0) " $skipped shipment(s) were already imported." else "")).also { ActivityLog.add("unity", it) }
     }
 
     // ---------------- reminders ----------------
