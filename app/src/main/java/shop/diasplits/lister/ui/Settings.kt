@@ -186,6 +186,41 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
                 OutlinedButton(onClick = { saveAll(); onUnityLogin() }) { Text("Log in") }
             }
 
+            Section("UNiTY invoice emails (Gmail)")
+            run {
+                var gAddr by remember { mutableStateOf(shop.diasplits.lister.InvoiceMail.address(store)) }
+                var gPass by remember { mutableStateOf(store.str(shop.diasplits.lister.InvoiceMail.K_PASSWORD)) }
+                var gMsg by remember { mutableStateOf<String?>(null) }
+                var gBusy by remember { mutableStateOf(false) }
+                Text(
+                    "Reads UNiTY invoice emails on its own a few times a day and fills in what each item cost you (shipping split evenly, tariff by price). " +
+                        "Uses a Gmail app password, read-only, kept on this phone and never backed up. " +
+                        "Make one at myaccount.google.com → Security → 2-Step Verification → App passwords.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(gAddr, { gAddr = it.trim() }, label = { Text("Gmail address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Secret("Gmail app password (16 letters)", gPass) { gPass = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !gBusy, onClick = {
+                        store.setStr(shop.diasplits.lister.InvoiceMail.K_ADDRESS, gAddr)
+                        store.setStr(shop.diasplits.lister.InvoiceMail.K_PASSWORD, gPass.trim())
+                        gBusy = true; gMsg = "Checking Gmail…"
+                        scope.launch {
+                            gMsg = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.InvoiceMail.check(ctx) }.getOrElse { it.message } }
+                            gBusy = false
+                        }
+                    }) { Text("Save & check now") }
+                    TextButton(enabled = !gBusy && gPass.isNotBlank(), onClick = {
+                        gBusy = true; gMsg = "Reading the last year of invoices…"
+                        scope.launch {
+                            gMsg = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.InvoiceMail.check(ctx, days = 400) }.getOrElse { it.message } }
+                            gBusy = false
+                        }
+                    }) { Text("Read older ones") }
+                }
+                gMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            }
+
             Section("Your website (Wix)")
             Secret("Wix API key", wixKey) { wixKey = it }
             OutlinedTextField(wixSite, { wixSite = it }, label = { Text("Wix site ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())

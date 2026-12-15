@@ -438,8 +438,13 @@ object Unity {
      * by price (a $15 figure carries more than a $5 mascot).
      */
     fun applyInvoice(ctx: Context, uri: Uri): String {
-        val store = Store.get(ctx)
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Couldn't open that file.")
+        return applyInvoiceBytes(ctx, bytes, "Invoice " + java.text.SimpleDateFormat("MMM d, yyyy", Locale.US).format(java.util.Date()))
+    }
+
+    /** Reads a UNiTY invoice PDF: puts it on your orders (if they're in the app) and fills in what each item cost you. */
+    fun applyInvoiceBytes(ctx: Context, bytes: ByteArray, label: String): String {
+        val store = Store.get(ctx)
         if (bytes.size > 15 * 1024 * 1024) throw Exception("That file is too big to read.")
         val prompt = """
             This PDF has one or more invoices from the wholesaler UNiTY Trading. Return JSON:
@@ -465,11 +470,14 @@ object Unity {
                 if (sku.isNotBlank()) lines += InvLine(sku, l.optInt("qty", 1), Math.round(l.optDouble("price", 0.0) * 100))
             }
         }
+        if (lines.isEmpty()) throw Exception("Couldn't find any items on that invoice.")
+        val filled = KnownCosts.learn(ctx, lines, tariff, ship, label)
         val id = "inv-" + System.currentTimeMillis()
         val (units, missed) = allocate(ctx, id, System.currentTimeMillis(), tariff, ship, lines, received = false,
-            label = "Invoice " + java.text.SimpleDateFormat("MMM d, yyyy", Locale.US).format(java.util.Date()), tracking = out.optString("tracking"))
-        if (units == 0) throw Exception("Couldn't match this invoice's items to your imported orders. Sync your UNiTY orders first.")
-        return "Invoice added: $units item(s), tariff ${EventStore.money(tariff)} + shipping ${EventStore.money(ship)} split by price." +
+            label = label, tracking = out.optString("tracking"))
+        val costs = "Costs saved for ${lines.size} product(s)" + (if (filled > 0) ", filled in on $filled listing(s)" else "") + "."
+        if (units == 0) return "$costs These items weren't on your orders in the app (older ones), so nothing was added to On the way."
+        return "Invoice added: $units item(s), tariff ${EventStore.money(tariff)} + shipping ${EventStore.money(ship)}. $costs" +
             (if (missed > 0) " $missed line(s) weren't in your imported orders." else "") +
             " Tap Paid & picked up on it once you have it."
     }

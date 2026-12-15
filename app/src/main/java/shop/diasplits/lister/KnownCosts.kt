@@ -1,6 +1,7 @@
 package shop.diasplits.lister
 
 import android.content.Context
+import org.json.JSONObject
 
 /**
  * What you paid per item for stock from invoices you've sent me, with shipping and tariff split in.
@@ -18,7 +19,46 @@ object KnownCosts {
         Known("4582782364960", listOf("botan"), listOf("lying", "big plush"), 1782, "UNiTY Jun 2025"),
         Known("4582782368364", listOf("choco"), listOf("lying", "big plush"), 1782, "UNiTY Jun 2025"),
         Known("4582782368371", listOf("marine"), listOf("lying", "big plush"), 1782, "UNiTY Jun 2025"),
+        // UNiTY 000000321-2 (Jan 2025): shipping $17.83 over 24 figures, no tariff.
+        Known("4582782364359", listOf("sonico"), listOf("china dress"), 1674, "UNiTY Jan 2025"),
+        // UNiTY 000000321-3, 000000370-2, 000000371-1 (Apr 2025): 119 items, $1,516.12 of goods,
+        // shipping $89.15 split evenly (about $0.75 each), tariff $202.39 split by price (about 13.3%).
+        Known("4582733438870", listOf("anis"), listOf("yumemirize"), 1605, "UNiTY Apr 2025"),
+        Known("4582782366193", listOf("sonico"), listOf("summer memor", "noodle stopper"), 1707, "UNiTY Apr 2025"),
+        Known("4573600140019", listOf("dorothy"), listOf("cup noodle", "noodle holder"), 2693, "UNiTY Apr 2025"),
+        Known("4573600140026", listOf("modernia"), listOf("cup noodle", "noodle holder"), 2693, "UNiTY Apr 2025"),
+        Known("4582733440194", listOf("miku"), listOf("fuwa petit", "attaching plush"), 1408, "UNiTY Apr 2025"),
+        Known("4570194376909", listOf("nikke"), listOf("rich box"), 517, "UNiTY Apr 2025"),
+        Known("4582733435480", listOf("aqua"), listOf("perching", "uniform pm"), 1533, "UNiTY Apr 2025"),
+        Known("4582733435473", listOf("ruby"), listOf("perching", "uniform pm"), 1533, "UNiTY Apr 2025"),
+        Known("840342403059", listOf("albedo"), listOf("cow", "desktop cute"), 1435, "UNiTY Apr 2025"),
     )
+
+    /** Costs learned from invoices read later (newest wins): barcode → (cents, source). */
+    private fun learned(s: Store): Map<String, Pair<Long, String>> = runCatching {
+        val o = JSONObject(s.str("known_costs"))
+        o.keys().asSequence().associateWith { k -> o.getJSONObject(k).let { it.optLong("c") to it.optString("src") } }
+    }.getOrDefault(emptyMap())
+
+    /**
+     * Works out what each item on an invoice cost you: shipping split evenly over every item,
+     * tariff split by price. Remembers it by barcode and fills in matching listings.
+     */
+    fun learn(ctx: Context, lines: List<Unity.InvLine>, tariffCents: Long, shippingCents: Long, source: String): Int {
+        val s = Store.get(ctx)
+        val units = lines.sumOf { it.qty }.coerceAtLeast(1)
+        val value = lines.sumOf { it.priceCents * it.qty }.coerceAtLeast(1)
+        val o = runCatching { JSONObject(s.str("known_costs")) }.getOrDefault(JSONObject())
+        for (l in lines) {
+            if (l.sku.isBlank() || l.priceCents <= 0) continue
+            val c = l.priceCents + shippingCents / units.toDouble() + tariffCents * l.priceCents / value.toDouble()
+            o.put(l.sku.trimStart('0'), JSONObject().put("c", Math.round(c)).put("src", source))
+        }
+        s.setStr("known_costs", o.toString())
+        return apply(ctx)
+    }
+
+    private fun matchesBarcode(item: Item, code: String) = item.barcode.isNotBlank() && item.barcode.trimStart('0') == code.trimStart('0')
 
     private fun matches(item: Item, k: Known): Boolean {
         if (item.barcode.isNotBlank()) return item.barcode.trimStart('0') == k.barcode.trimStart('0')
@@ -26,15 +66,25 @@ object KnownCosts {
         return k.words.all { it in t } && k.anyOf.any { it in t }
     }
 
-    fun apply(ctx: Context) {
+    /** Fills in "What I paid" on listings that don't have it yet. Returns how many it filled. */
+    fun apply(ctx: Context): Int {
         val s = Store.get(ctx)
+        val learnedCosts = learned(s)
         var n = 0
         for (item in s.items.value) {
             if (item.cost.isNotBlank()) continue
+            val fromInvoice = learnedCosts.entries.firstOrNull { matchesBarcode(item, it.key) }
+            if (fromInvoice != null) {
+                val c = fromInvoice.value.first
+                s.update(item.id) { it.copy(cost = "%.2f".format(c / 100.0)) }
+                ActivityLog.add("info", "Filled in cost $${"%.2f".format(c / 100.0)} for ${item.title.take(50)} (${fromInvoice.value.second})")
+                n++; continue
+            }
             val k = list.firstOrNull { matches(item, it) } ?: continue
             s.update(item.id) { it.copy(cost = "%.2f".format(k.costCents / 100.0), barcode = it.barcode.ifBlank { k.barcode }) }
             ActivityLog.add("info", "Filled in cost $${"%.2f".format(k.costCents / 100.0)} for ${item.title.take(50)} (${k.source})")
             n++
         }
+        return n
     }
 }

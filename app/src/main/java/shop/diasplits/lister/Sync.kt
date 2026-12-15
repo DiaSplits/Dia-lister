@@ -293,6 +293,7 @@ object SyncEngine {
             runCatching { Revenue.automatic(ctx) }
             runCatching { Suppliers.automatic(ctx) }
             runCatching { Picks.automatic(ctx) }
+            runCatching { withContext(Dispatchers.IO) { InvoiceMail.automatic(ctx) } }
         }
         if (quick) background.launch { extras() } else extras()
 
