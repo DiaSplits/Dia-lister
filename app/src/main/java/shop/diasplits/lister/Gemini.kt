@@ -101,6 +101,7 @@ object Gemini {
         // Web searches use the backup (Lite) models first: they have far bigger daily allowances.
         val chain = modelChain(store).let { c -> if ((search || lite) && c.size > 1) c.drop(1) + c.first() else c }
         val skip = mutableSetOf<String>() // models skipped for this request only
+        var busyRetries = 0
         fun available(m: String) = m.lowercase() !in usedUp(store) && m.lowercase() !in skip
         var model = chain.firstOrNull { available(it) } ?: chain.first()
         val body = JSONObject().put(
@@ -148,6 +149,13 @@ object Gemini {
                 )
             }
             code = r.first; text = r.second
+            // Google busy (503 "high demand") or a server hiccup: use the next model, or wait a moment and retry.
+            if (code in 500..504) {
+                skip += model.lowercase()
+                val next = chain.firstOrNull { available(it) }
+                if (next != null) { ActivityLog.add("ai", "$model was busy ($code); used $next"); model = next; applyThinking(); req = build(); attempt = 0; continue }
+                if (busyRetries < 2) { busyRetries++; skip.clear(); Thread.sleep(4000L * busyRetries); model = chain.firstOrNull { available(it) } ?: chain.first(); applyThinking(); req = build(); continue }
+            }
             // Some models don't accept the "no thinking" setting (often just "invalid argument"):
             // remember that for this model and resend without it.
             if (code == 400 && gen.has("thinkingConfig")) {
