@@ -134,7 +134,9 @@ object Revenue {
             if (n > 300 && n === last) { same++; if (same >= 2) break; } else same = 0;
             last = n; await wait(600);
           }
-          return JSON.stringify({url: location.href, text: (document.body.innerText || '').slice(0, 14000)});
+          var links = [].slice.call(document.querySelectorAll('a[href]')).map(function(a){ return {h: a.href, t: (a.innerText || a.getAttribute('aria-label') || '').trim().slice(0, 100)}; })
+            .filter(function(x){ return x.t.length > 3; }).slice(0, 400);
+          return JSON.stringify({url: location.href, text: (document.body.innerText || '').slice(0, 14000), links: links});
         }
     """
 
@@ -163,6 +165,7 @@ object Revenue {
         val s = Store.get(ctx)
         if (!s.bool(K.connected(p), false)) return
         val texts = mutableListOf<String>()
+        val links = mutableListOf<Pair<String, String>>() // link text → address, to open each sale
         val reads = if (p == Platform.VINTED) listOf("https://www.vinted.com/" to VINTED_MONEY_JS) else PAGES[p].orEmpty().map { it to TEXT_JS }
         for ((u, js) in reads) {
             val raw = PageReader.evalAsync(ctx, u, js, timeoutMs = 40_000) ?: continue
@@ -174,6 +177,7 @@ object Revenue {
             }
             ActivityLog.add("check", "Read ${p.label} ${if (p == Platform.VINTED) "account data" else "page " + url.substringAfter(".com")} (${text.length} characters)")
             if (text.length > 100) texts += "PAGE $url\n$text"
+            o.optJSONArray("links")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { l -> links += l.optString("t") to l.optString("h") } }
         }
         if (texts.isEmpty()) {
             put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Couldn't open your ${p.label} balance pages."))
@@ -226,18 +230,55 @@ object Revenue {
                 x.status in setOf("pending", "to_ship") ||
                     runCatching { fmt.parse(x.date)!!.time >= cutoff }.getOrDefault(x.date.isBlank())
             }
-            val inProgress = cleaned.filter { it.status == "pending" || it.status == "to_ship" }
+            // Offers change what you get: open each sale still in progress and read the real amount from its page.
+            val exact = exactAmounts(ctx, p, cleaned.filter { it.status == "pending" || it.status == "to_ship" }, links)
+            val withExact = cleaned.map { x -> exact[x.title]?.let { net -> x.copy(netCents = net, feeCents = if (x.priceCents > 0) x.priceCents - net else x.feeCents, availableOn = "") } ?: x }
+            val inProgress = withExact.filter { it.status == "pending" || it.status == "to_ship" }
             val fromSales = inProgress.filter { it.netCents > 0 }.sumOf { it.netCents }
             val pageTotal = c(o.opt("pending_total"))
             // The page's own total wins; if it doesn't show one, add up the sales still in progress.
             val pending = if (pageTotal > 0) pageTotal else fromSales
-            put(ctx, PlatformMoney(p.label, pending, c(o.opt("available_total")), cleaned, System.currentTimeMillis(),
+            put(ctx, PlatformMoney(p.label, pending, c(o.opt("available_total")), withExact, System.currentTimeMillis(),
                 if (pageTotal <= 0 && fromSales > 0) "" else ""))
         } catch (e: Exception) {
             val why = e.message?.take(120) ?: e.javaClass.simpleName
             ActivityLog.add("error", "${p.label} money: $why")
             put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Couldn't read the amounts: $why"))
         }
+    }
+
+    private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /** "$8.98 will be added to your Depop balance", "You'll earn $12.40", "Your earnings $30.00" … */
+    private val EARN = Regex(
+        "\\$\\s?([\\d,]+\\.\\d{2})\\s+will be added to your|(?:you(?:'ll| will)?\\s+(?:earn|receive|make|get)|your earnings|net proceeds|sales proceeds|you earned|you made)[^$\\n]{0,40}\\$\\s?([\\d,]+\\.\\d{2})",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Opens each in-progress sale's own page and reads what you'll actually get. Title → cents. */
+    private suspend fun exactAmounts(ctx: Context, p: Platform, sales: List<MoneySale>, links: List<Pair<String, String>>): Map<String, Long> {
+        val out = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val host = when (p) { Platform.DEPOP -> "depop.com"; Platform.MERCARI -> "mercari.com"; else -> return out }
+        val gate = kotlinx.coroutines.sync.Semaphore(3)
+        kotlinx.coroutines.coroutineScope {
+            sales.take(20).map { s ->
+                kotlinx.coroutines.async {
+                    val key = norm(s.title.removeSuffix("...").removeSuffix("…")).take(18)
+                    if (key.length < 6) return@async
+                    val link = links.firstOrNull { (t, h) -> h.contains(host) && norm(t).contains(key) }?.second ?: return@async
+                    gate.acquire()
+                    try {
+                        val raw = PageReader.evalAsync(ctx, link, TEXT_JS, timeoutMs = 30_000) ?: return@async
+                        val text = runCatching { JSONObject(raw).optString("text") }.getOrDefault("")
+                        val m = EARN.find(text) ?: return@async
+                        val v = (m.groupValues[1].ifBlank { m.groupValues[2] }).replace(",", "").toDoubleOrNull() ?: return@async
+                        out[s.title] = Math.round(v * 100)
+                    } finally { gate.release() }
+                }
+            }.forEach { it.await() }
+        }
+        if (sales.isNotEmpty()) ActivityLog.add("check", "${p.label}: read the exact amount for ${out.size} of ${sales.size} sale(s) in progress")
+        return out
     }
 
     /** Reads every connected account. Takes a minute or two. */
