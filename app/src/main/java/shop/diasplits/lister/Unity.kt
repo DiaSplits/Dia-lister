@@ -121,6 +121,7 @@ object Unity {
         if (ss.lines.value.any { it.status != "arrived" && it.month.isBlank() } && Gemini.configured(Store.get(ctx))) {
             web = " " + kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { webMonths(ctx, force = false, progress = progress) }
         }
+        fillEstimates(ctx)
         val missing = ss.lines.value.count { it.status != "arrived" && it.month.isBlank() }
         Store.get(ctx).setLong(K.UNITY_LAST_SYNC, System.currentTimeMillis())
         return buildString {
@@ -208,8 +209,9 @@ object Unity {
         val ss = SupplyStore.get(ctx)
         // Automatic runs skip items already searched once, to save your Gemini allowance.
         val tried = store.str("unity_web_tried").split(",").filter { it.isNotBlank() }.toMutableSet()
-        val need = ss.lines.value.filter { it.status != "arrived" && it.month.isBlank() && (force || it.key !in tried) }
-        if (need.isEmpty()) return "Every item already has a month."
+        // Items with only a rough estimate are searched again too.
+        val need = ss.lines.value.filter { it.status != "arrived" && (it.month.isBlank() || it.dateNote.startsWith("Estimate")) && (force || it.key !in tried) }
+        if (need.isEmpty()) { fillEstimates(ctx); return "Every item already has a month." }
         val groups = mutableListOf<MutableList<SupplyLine>>()
         need.forEach { l -> groups.firstOrNull { g -> SupplyStore.sameRelease(g[0], l) }?.add(l) ?: groups.add(mutableListOf(l)) }
         val gap = usualGap(ss.lines.value)
@@ -226,11 +228,14 @@ object Unity {
                     (if (g.size > 1) " | same release as: " + g.drop(1).take(3).joinToString("; ") { it.name.removeSuffix(" Pre Order") } else "")
             }.joinToString("\n")
             val prompt = """
-                Find the official JAPAN release month for each of these anime figures / goods (prize figures, plush, blind boxes).
-                Search by the JAN barcode and the product name. Prefer the maker's site, AmiAmi, Hobby Search, HLJ, Good Smile, Taito/SEGA/Furyu/Bandai prize schedules.
-                Only give a month you actually found for THIS product (not a different version). If not found, use "".
+                Find the official JAPAN release month for each of these anime figures / goods (prize figures, plush, blind boxes, mascots).
+                Search by the JAN barcode AND by the product name; also try the Japanese product name (character name in Japanese + product line,
+                e.g. "ぬいぐるみ", "プライズ", "フィギュア"). Good sources: amiami.com / amiami.jp, Hobby Search (1999.co.jp), HLJ, Good Smile,
+                Taito / SEGA / Furyu / Bandai Spirits / Banpresto prize schedules (プライズ 登場時期), Bushiroad, Animate.
+                Only give a month you actually found for THIS product (not a different version or color). If not found, use "".
+                Also give the URL of the best product page you found for it (a shop or maker page with its photo), or "".
                 Reply with ONLY a JSON array, no other text:
-                [{"i":0,"month":"YYYY-MM","source":"site name"}]
+                [{"i":0,"month":"YYYY-MM","source":"site name","page":"https://..."}]
 
                 $list
             """.trimIndent()
@@ -247,9 +252,11 @@ object Unity {
             for (k in 0 until arr.length()) {
                 val r = arr.optJSONObject(k) ?: continue
                 val g = chunk.getOrNull(r.optInt("i", -1)) ?: continue
+                r.optString("page").takeIf { it.startsWith("http") }?.let { pg -> savePage(store, g.first().sku, pg) }
                 val rel = Regex("^(20\\d\\d)-(\\d{1,2})").find(r.optString("month").trim())?.let { "%s-%02d".format(it.groupValues[1], it.groupValues[2].toInt()) } ?: continue
                 val src = r.optString("source").take(30)
                 val keys = g.map { it.key }.toSet()
+                r.optString("page").takeIf { it.startsWith("http") }?.let { pg -> savePage(store, g.first().sku, pg) }
                 ss.updateAll { l ->
                     if (l.key !in keys || l.month.isNotBlank()) l
                     else l.copy(release = rel, arrival = addMonths(rel, gap), dateNote = "Web: Japan ${SupplyStore.monthLabel(rel)}${if (src.isNotBlank()) " ($src)" else ""}, +$gap mo for US")
@@ -257,8 +264,120 @@ object Unity {
                 found++
             }
         }
+        // Second pass: one item per search for what's still missing (more careful, max 8 per run).
+        val stillMissing = groups.filter { g -> g.all { l -> ss.lines.value.firstOrNull { it.key == l.key }?.let { it.month.isBlank() || it.dateNote.startsWith("Estimate") } == true } }
+        for ((n, g) in stillMissing.take(8).withIndex()) {
+            Thread.sleep(5_000)
+            progress("Taking a closer look (${n + 1} of ${minOf(8, stillMissing.size)})…")
+            val l = g.first()
+            val prompt = """
+                I need the Japan release month of ONE product. Work step by step:
+                1) Search the barcode ${l.sku} and the English name "${l.name.removeSuffix(" Pre Order")}"${if (l.manufacturer.isNotBlank()) " (maker: ${l.manufacturer})" else ""}.
+                2) Work out the Japanese product name and search that too (Japanese shops and the maker's prize/goods schedule).
+                3) Only answer with a month you found for this exact product.
+                Reply with ONLY JSON: {"month":"YYYY-MM or empty","source":"site","page":"product page URL or empty"}
+            """.trimIndent()
+            val res = runCatching { Gemini.generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 600, search = true) }
+            if (res.isFailure) { if ((res.exceptionOrNull()?.message ?: "").contains("429")) break else continue }
+            val out = res.getOrThrow()
+            val o = runCatching { JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)) }.getOrNull() ?: continue
+            o.optString("page").takeIf { it.startsWith("http") }?.let { savePage(store, l.sku, it) }
+            val rel = Regex("^(20\\d\\d)-(\\d{1,2})").find(o.optString("month").trim())?.let { "%s-%02d".format(it.groupValues[1], it.groupValues[2].toInt()) } ?: continue
+            val src = o.optString("source").take(30)
+            val keys = g.map { it.key }.toSet()
+            ss.updateAll { x -> if (x.key in keys) x.copy(release = rel, arrival = addMonths(rel, gap), dateNote = "Web: Japan ${SupplyStore.monthLabel(rel)}${if (src.isNotBlank()) " ($src)" else ""}, +$gap mo for US") else x }
+            found++
+        }
+        val estimated = fillEstimates(ctx)
         val left = ss.lines.value.count { it.status != "arrived" && it.month.isBlank() }
-        return "Found $found release month(s) online." + if (left > 0) " $left item(s) still need one." else ""
+        return "Found $found release month(s) online." +
+            (if (estimated > 0) " Estimated $estimated from your usual order-to-arrival time (marked Estimate)." else "") +
+            if (left > 0) " $left item(s) still need one." else ""
+    }
+
+    private fun savePage(store: Store, sku: String, url: String) {
+        val o = runCatching { JSONObject(store.str("unity_pages")) }.getOrDefault(JSONObject())
+        o.put(sku, url); store.setStr("unity_pages", o.toString())
+    }
+
+    /**
+     * Last resort so nothing is left blank: in-stock items (no "Pre Order" in the name) arrive about when ordered;
+     * preorders get your usual time from ordering to arrival. Both are labelled so you can tell.
+     */
+    fun fillEstimates(ctx: Context): Int {
+        val ss = SupplyStore.get(ctx)
+        val f = SimpleDateFormat("yyyy-MM", Locale.US)
+        val known = ss.lines.value.filter { it.dateNote.isBlank() && it.arrival.isNotBlank() && it.orderDate > 0 }
+            .mapNotNull { monthsBetween(f.format(java.util.Date(it.orderDate)), it.arrival) }.filter { it in 1..18 }.sorted()
+        val lead = if (known.isEmpty()) 6 else known[known.size / 2]
+        var n = 0
+        ss.updateAll { l ->
+            if (l.status == "arrived" || l.month.isNotBlank() || l.orderDate <= 0) l
+            else {
+                n++
+                val ordered = f.format(java.util.Date(l.orderDate))
+                if (!l.name.contains("pre order", true) && !l.name.contains("preorder", true))
+                    l.copy(arrival = addMonths(ordered, 1), dateNote = "Estimate: in-stock item, ships soon after ordering")
+                else l.copy(arrival = addMonths(ordered, lead), dateNote = "Estimate: ~$lead months after ordering (no date found)")
+            }
+        }
+        return n
+    }
+
+    private const val IMG_JS = """
+        (function(){
+          var m = document.querySelector('meta[property="og:image"], meta[name="og:image"], meta[name="twitter:image"]');
+          var src = m ? m.content : '';
+          if (!src) { var best = null, area = 0; [].slice.call(document.images).forEach(function(i){ var a = i.naturalWidth * i.naturalHeight; if (a > area) { area = a; best = i.currentSrc || i.src; } }); if (area > 40000) src = best; }
+          return src || '';
+        })()
+    """
+
+    /** Finds a product photo for items that don't have one (shown in On the way). */
+    suspend fun findImages(ctx: Context, progress: (String) -> Unit = {}): String {
+        val store = Store.get(ctx)
+        val ss = SupplyStore.get(ctx)
+        val skus = ss.lines.value.filter { it.image.isBlank() && it.sku.isNotBlank() }.distinctBy { it.sku }
+        if (skus.isEmpty()) return "Every item has a photo."
+        val pages = runCatching { JSONObject(store.str("unity_pages")) }.getOrDefault(JSONObject())
+        // Ask for product pages for the ones we don't have a page for yet.
+        val noPage = skus.filter { !pages.has(it.sku) }
+        if (noPage.isNotEmpty() && Gemini.configured(store)) {
+            for ((ci, chunk) in noPage.chunked(10).withIndex()) {
+                if (ci > 0) kotlinx.coroutines.delay(6_000)
+                progress("Finding product pages (${ci * 10 + 1}–${ci * 10 + chunk.size} of ${noPage.size})…")
+                val list = chunk.mapIndexed { i, l -> "$i. ${l.name.removeSuffix(" Pre Order")} | JAN ${l.sku}" }.joinToString("\n")
+                val prompt = """
+                    For each product, give the URL of a real product page that shows its official photo
+                    (AmiAmi, Hobby Search 1999.co.jp, HLJ, Good Smile, the maker's site, Animate). Search by JAN barcode and name.
+                    Use "" if you can't find this exact product.
+                    Reply with ONLY a JSON array: [{"i":0,"page":"https://..."}]
+
+                    $list
+                """.trimIndent()
+                val out = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { Gemini.generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 1200, search = true) }.getOrNull()
+                } ?: break
+                val arr = runCatching { JSONArray(out.substring(out.indexOf('['), out.lastIndexOf(']') + 1)) }.getOrNull() ?: continue
+                for (k in 0 until arr.length()) {
+                    val r = arr.optJSONObject(k) ?: continue
+                    val l = chunk.getOrNull(r.optInt("i", -1)) ?: continue
+                    r.optString("page").takeIf { it.startsWith("http") }?.let { savePage(store, l.sku, it); pages.put(l.sku, it) }
+                }
+            }
+        }
+        var got = 0
+        val withPage = skus.filter { pages.has(it.sku) }
+        for ((i, l) in withPage.withIndex()) {
+            progress("Getting photos (${i + 1} of ${withPage.size})…")
+            val img = runCatching { PageReader.eval(ctx, pages.getString(l.sku), IMG_JS, settleMs = 2500, timeoutMs = 20_000) }.getOrNull()
+            if (img != null && img.startsWith("http")) {
+                ss.updateAll { x -> if (x.sku == l.sku && x.image.isBlank()) x.copy(image = img) else x }
+                got++
+            }
+        }
+        val left = ss.lines.value.filter { it.image.isBlank() }.distinctBy { it.sku }.size
+        return "Found $got photo(s)." + if (left > 0) " $left item(s) still without one." else ""
     }
 
     // ---------------- shipment invoices ----------------

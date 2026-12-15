@@ -185,7 +185,13 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                                 "Tip: in Gmail, open a \"Ready for Shipment\" email, tap the invoice PDF → Share → DiaLister. The tariff + shipping get split over those items by price.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            TextButton(onClick = { sync(full = true) }, enabled = busy == null) { Text("Re-read all orders") }
+                            Row {
+                                TextButton(onClick = { sync(full = true) }, enabled = busy == null) { Text("Re-read all orders") }
+                                TextButton(onClick = {
+                                    busy = "Looking for photos…"; msg = null
+                                    scope.launch { msg = runCatching { Unity.findImages(ctx) { p -> busy = p } }.getOrElse { "Photo search stopped: ${it.message}" }; busy = null }
+                                }, enabled = busy == null) { Text("🖼️ Find missing photos") }
+                            }
                         }
                         busy?.let {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
