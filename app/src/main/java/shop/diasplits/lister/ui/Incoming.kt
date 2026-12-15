@@ -131,6 +131,21 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
         groups
     }
     val byMonth = open.filter { it.month.isNotBlank() }.groupBy { it.month }.toSortedMap()
+    val shipments by ss.shipments.collectAsState()
+    var tariffText by remember { mutableStateOf(store.str(K.TARIFF_PCT)) }
+    var editTariff by remember { mutableStateOf(false) }
+    // Tariff rate: yours if you set one, otherwise learned from the shipment invoices you've added.
+    val learned = remember(shipments, lines) {
+        val byKey = lines.associateBy { it.key }
+        val value = shipments.sumOf { s -> s.keys.sumOf { k -> byKey[k]?.let { it.unitCents * it.qty } ?: 0L } }
+        val tariff = shipments.sumOf { it.tariffCents }
+        if (value > 0 && tariff > 0) tariff * 100.0 / value else null
+    }
+    val tariffPct = tariffText.toDoubleOrNull() ?: learned
+    // Next shipment: anything past its month that hasn't come yet, plus the earliest upcoming month.
+    val now = SupplyStore.thisMonth()
+    val nextMonth = byMonth.keys.firstOrNull { it >= now }
+    val nextLines = open.filter { it.status == "ordered" && it.month.isNotBlank() && (it.month < now || it.month == nextMonth) }
     val arrived = lines.filter { it.status == "arrived" }
 
     Scaffold(
@@ -181,6 +196,28 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                 }
             }
 
+            if (nextLines.isNotEmpty()) item {
+                val sub = nextLines.sumOf { it.unitCents * it.qty }
+                val tariff = tariffPct?.let { Math.round(sub * it / 100.0) }
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.padding(top = 6.dp).fillMaxWidth().doodleCard(variant = 3, corner = 24.dp, seed = 91),
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Next UNiTY shipment" + (nextMonth?.let { " · est. ${SupplyStore.monthLabel(it)}" } ?: ""), style = MaterialTheme.typography.titleMedium)
+                        Text(EventStore.money(sub + (tariff ?: 0)), style = MaterialTheme.typography.displaySmall)
+                        Text("${nextLines.sumOf { it.qty }} items · ${EventStore.money(sub)} wholesale", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (tariff != null) "+ ${EventStore.money(tariff)} tariff estimate (~${"%.1f".format(tariffPct)}%${if (tariffText.toDoubleOrNull() == null) ", from your past invoices" else ""}) · pick-up, no shipping"
+                            else "+ tariff surcharge (set an estimate below) · pick-up, no shipping",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (nextLines.any { it.month < now }) Text("Includes items past their estimated month that haven't come yet.", style = MaterialTheme.typography.labelSmall)
+                        TextButton(onClick = { editTariff = true }) { Text(if (tariffText.isBlank()) "Set tariff estimate %" else "Tariff estimate: $tariffText%") }
+                    }
+                }
+            }
+
             if (needGroups.isNotEmpty()) {
                 item {
                     Text("Needs a month (${needGroups.size})", style = MaterialTheme.typography.titleMedium)
@@ -217,7 +254,10 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
             byMonth.forEach { (month, ls) ->
                 item(key = "h-$month") {
                     val units = ls.sumOf { it.qty }
-                    val cost = ls.sumOf { (if (it.landedCents > 0) it.landedCents else it.unitCents) * it.qty }
+                    val cost = ls.sumOf { l ->
+                        if (l.landedCents > 0) l.landedCents * l.qty
+                        else l.unitCents * l.qty + (tariffPct?.let { Math.round(l.unitCents * l.qty * it / 100.0) } ?: 0L)
+                    }
                     val now = SupplyStore.thisMonth()
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                         Text(
@@ -241,6 +281,23 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
             }
         }
     }
+
+    if (editTariff) AlertDialog(
+        onDismissRequest = { editTariff = false },
+        title = { Text("Tariff estimate") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Percent of the wholesale total that UNiTY adds as a tariff surcharge. " +
+                        (learned?.let { "Your past invoices average about ${"%.1f".format(it)}%. " } ?: "") +
+                        "Leave blank to use your invoices.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(tariffText, { v -> tariffText = v.filter { it.isDigit() || it == '.' }.take(5) }, singleLine = true, label = { Text("%") })
+            }
+        },
+        confirmButton = { TextButton(onClick = { store.setStr(K.TARIFF_PCT, tariffText); editTariff = false }) { Text("Save") } },
+    )
 
     setMonthFor?.let { group ->
         var text by remember(group) { mutableStateOf(group.first().month.ifBlank { SupplyStore.nextMonth() }) }

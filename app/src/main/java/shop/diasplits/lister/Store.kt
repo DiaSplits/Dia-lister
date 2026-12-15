@@ -47,6 +47,7 @@ object K {
     const val STALE_DAYS = "stale_days"
     const val NIGHT_MODE = "night_mode"
     const val UNITY_CONNECTED = "unity_connected"
+    const val TARIFF_PCT = "unity_tariff_pct"
     const val UNITY_LAST_SYNC = "unity_last_sync"
     const val SUPPLY_MONTH_NOTED = "supply_month_noted"
     const val CELEBRATE = "celebrate"
