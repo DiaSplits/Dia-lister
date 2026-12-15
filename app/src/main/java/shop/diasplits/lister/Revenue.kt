@@ -188,7 +188,9 @@ object Revenue {
              "available_total": dollars ready to withdraw / in balance or null,
              "sales":[{"title":"item name","date":"YYYY-MM-DD or empty","price":dollars or null,"fees":dollars or null,
                        "net":dollars the seller gets or null,"status":"pending|available|paid_out|cancelled|to_ship"}]}
-            "pending" = sold but money not released yet (awaiting shipment, in transit, waiting for buyer to rate/confirm).
+            "to_ship" = sold, not shipped yet. "pending" = shipped / in transit / delivered but money not released yet.
+            "paid_out" = finished and paid. Include every sale that is still in progress; for finished ones only the last 60 days.
+            "price" is the sale price; "net" only if the page shows what the seller receives.
 
             ${texts.joinToString("\n\n").take(24000)}
         """.trimIndent()
@@ -207,7 +209,30 @@ object Revenue {
                     MoneySale(x.optString("title").take(80), x.optString("date"), c(x.opt("price")), c(x.opt("fees")), c(x.opt("net")), x.optString("status", "pending"))
                 }
             } ?: emptyList()
-            put(ctx, PlatformMoney(p.label, c(o.opt("pending_total")), c(o.opt("available_total")), sales, System.currentTimeMillis()))
+            // Fill in "you get" where the page didn't show it, using the platform's seller fee.
+            fun fee(price: Long): Long = when (p) {
+                Platform.MERCARI -> Math.round(price * 0.10)
+                Platform.DEPOP -> Math.round(price * 0.033) + 45
+                else -> 0
+            }
+            val cutoff = System.currentTimeMillis() - 60L * 86_400_000
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            val cleaned = sales.map { x ->
+                if (x.netCents < 0 && x.priceCents > 0) x.copy(feeCents = if (x.feeCents >= 0) x.feeCents else fee(x.priceCents),
+                    netCents = x.priceCents - (if (x.feeCents >= 0) x.feeCents else fee(x.priceCents)), availableOn = "est. after fees")
+                else x
+            }.filter { x ->
+                // Keep everything still in progress; drop old finished sales (older than 60 days).
+                x.status in setOf("pending", "to_ship") ||
+                    runCatching { fmt.parse(x.date)!!.time >= cutoff }.getOrDefault(x.date.isBlank())
+            }
+            val inProgress = cleaned.filter { it.status == "pending" || it.status == "to_ship" }
+            val fromSales = inProgress.filter { it.netCents > 0 }.sumOf { it.netCents }
+            val pageTotal = c(o.opt("pending_total"))
+            // The page's own total wins; if it doesn't show one, add up the sales still in progress.
+            val pending = if (pageTotal > 0) pageTotal else fromSales
+            put(ctx, PlatformMoney(p.label, pending, c(o.opt("available_total")), cleaned, System.currentTimeMillis(),
+                if (pageTotal <= 0 && fromSales > 0) "" else ""))
         } catch (e: Exception) {
             val why = e.message?.take(120) ?: e.javaClass.simpleName
             ActivityLog.add("error", "${p.label} money: $why")

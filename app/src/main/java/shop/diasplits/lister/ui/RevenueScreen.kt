@@ -118,10 +118,18 @@ private fun SourceCard(p: PlatformMoney, expanded: Boolean, onToggle: () -> Unit
                 Text(p.source, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Text(java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US).format(java.util.Date(p.updatedAt)), style = MaterialTheme.typography.labelSmall)
             }
+            val active = p.sales.filter { it.status == "pending" || it.status == "to_ship" }
+            val done = p.sales - active.toSet()
             if (p.note.isNotBlank()) Text("⚠️ ${p.note}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A5A00))
-            else Text("On its way ${m(p.pendingCents)} · Ready ${m(p.availableCents)} · ${p.sales.size} sale(s)", style = MaterialTheme.typography.bodyMedium)
-            if (expanded) p.sales.forEach { SaleRow(it) }
-            else if (p.sales.isNotEmpty()) Text("Tap to see each sale", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            else Text("On its way ${m(p.pendingCents)} · Ready ${m(p.availableCents)} · ${active.size} in progress", style = MaterialTheme.typography.bodyMedium)
+            if (expanded) {
+                active.forEach { SaleRow(it) }
+                if (done.isNotEmpty()) {
+                    var showDone by remember { mutableStateOf(false) }
+                    TextButton(onClick = { showDone = !showDone }) { Text((if (showDone) "Hide" else "Show") + " finished (${done.size})") }
+                    if (showDone) done.forEach { SaleRow(it) }
+                }
+            } else if (p.sales.isNotEmpty()) Text("Tap to see each sale", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -137,7 +145,7 @@ private fun SaleRow(s: MoneySale) {
                     if (s.priceCents >= 0) "sold ${m(s.priceCents)}" else null,
                     if (s.feeCents >= 0) "fees ${m(s.feeCents)}" else null,
                     when (s.status) { "available" -> "✓ ready"; "released" -> "✓ released to your bank"; "paid_out" -> "paid out"; "cancelled" -> "cancelled"; "to_ship" -> "📦 to ship"; else -> "⏳ on its way" } +
-                        (if (s.availableOn.isNotBlank() && s.status == "pending") " (${s.availableOn})" else ""),
+                        (if (s.availableOn.isNotBlank() && (s.status == "pending" || s.status == "to_ship")) " (${s.availableOn})" else ""),
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
