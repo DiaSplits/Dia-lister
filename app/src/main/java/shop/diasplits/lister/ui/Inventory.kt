@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package shop.diasplits.lister.ui
 
 import androidx.compose.foundation.background
@@ -115,6 +117,8 @@ fun InventoryScreen(
     val staleDays = remember { store.str(K.STALE_DAYS).toIntOrNull() ?: 30 }
     val oldCount = allItems.count { !it.sold && staleDays > 0 && it.ageDays >= staleDays }
     var shipMsg by remember { mutableStateOf<String?>(null) }
+    var labelPage by remember { mutableStateOf<shop.diasplits.lister.ShipTask?>(null) }
+    labelPage?.let { LabelPageDialog(it) { labelPage = null } }
     val shipTasks by remember { shop.diasplits.lister.Shipping.load(store); shop.diasplits.lister.Shipping.tasks }.collectAsState()
 
     fun refresh() {
@@ -363,12 +367,20 @@ fun InventoryScreen(
                                         }
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = if (photo != null) 62.dp else 0.dp)) {
+                                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = if (photo != null) 62.dp else 0.dp)) {
                                     Pill(if (t.packed) "Packed ✓" else "Packed", t.packed) {
                                         shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(packed = !it.packed) }
                                     }
                                     Pill("Shipped", false) {
                                         shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(shipped = true) }
+                                    }
+                                    if (t.labelUrl.isNotBlank() || shop.diasplits.lister.Labels.fileFor(ctx, t).exists()) Pill("🖨️ Label", false) {
+                                        shipMsg = "Getting the label…"
+                                        scope.launch {
+                                            val f = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Labels.download(ctx, t) }.getOrNull() }
+                                            if (f != null) { shipMsg = null; shop.diasplits.lister.Labels.printPdf(ctx, f, "Label ${t.name}") }
+                                            else { shipMsg = null; labelPage = shop.diasplits.lister.Shipping.open(store).firstOrNull { it.soldAt == t.soldAt && it.itemId == t.itemId } ?: t }
+                                        }
                                     }
                                 }
                             }

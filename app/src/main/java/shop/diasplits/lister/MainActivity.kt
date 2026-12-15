@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Updater.cleanup(this) // delete the downloaded update file once it's installed
+        runCatching { Labels.cleanup(this) }
         Offline.watch(this)
         DiaLook.night = Store.get(this).bool(K.NIGHT_MODE, false)
         runCatching { KnownCosts.apply(this) }

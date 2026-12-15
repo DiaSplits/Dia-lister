@@ -92,7 +92,10 @@ object InvoiceMail {
     fun automatic(ctx: Context) {
         val s = Store.get(ctx)
         if (!configured(s)) return
-        if (Shipping.open(s).any { it.buyer.isBlank() && it.platform != "In person" }) {
+        val recent = System.currentTimeMillis() - 4L * 86_400_000
+        if (System.currentTimeMillis() - s.long("sale_mail_last", 0) > 40L * 60_000 &&
+            Shipping.open(s).any { it.soldAt > recent && (it.buyer.isBlank() || it.labelUrl.isBlank()) && it.platform != "In person" }) {
+            s.setLong("sale_mail_last", System.currentTimeMillis())
             runCatching { matchSaleEmails(ctx) }.onFailure { ActivityLog.add("error", "Sale emails: ${it.message}") }
         }
         if (System.currentTimeMillis() - s.long(K_LAST, 0) < 6L * 3600_000) return
@@ -124,7 +127,12 @@ object InvoiceMail {
         else -> ""
     }
 
-    data class SaleMail(val platform: String, val listingId: String, val title: String, val buyer: String, val place: String)
+    data class SaleMail(val platform: String, val listingId: String, val title: String, val buyer: String, val place: String,
+                        val labelUrl: String = "", val labelPdf: ByteArray? = null)
+
+    private fun link(raw: String, label: String): String =
+        Regex(Regex.escape(label) + "\\s*\\(\\s*(https?://[^\\s)]+)", RegexOption.IGNORE_CASE).find(raw)?.groupValues?.get(1)
+            ?: Regex("href=['\"](https?://[^'\"]+)['\"][^>]*>\\s*" + Regex.escape(label), RegexOption.IGNORE_CASE).find(raw)?.groupValues?.get(1).orEmpty()
 
     /** Pulls who it's going to out of a Mercari or Depop "you made a sale" email. */
     fun parseSale(subject: String, from: String, raw: String): SaleMail? {
@@ -138,7 +146,7 @@ object InvoiceMail {
                 val i = after("Shipping to") ?: return null
                 val user = text.getOrNull(i + 1).orEmpty()
                 val place = text.drop(i + 2).take(2).joinToString(" ").replace(Regex(",\\s*"), ", ").trim()
-                SaleMail("Mercari", id, title, user, place)
+                SaleMail("Mercari", id, title, user, place, link(raw, "Print shipping label"))
             }
             "depop" in from -> {
                 val handle = subject.substringAfterLast("@", "").trim()
@@ -150,7 +158,8 @@ object InvoiceMail {
                 // Name, street, (street 2), city, "ST zip"
                 val stZip = block.lastOrNull().orEmpty()
                 val city = block.getOrNull(block.size - 2).orEmpty()
-                SaleMail("Depop", "", title, name + if (handle.isNotBlank()) " (@$handle)" else "", "$city, $stZip".trim(',', ' '))
+                SaleMail("Depop", "", title, name + if (handle.isNotBlank()) " (@$handle)" else "", "$city, $stZip".trim(',', ' '),
+                    link(raw, "Download shipping label"))
             }
             else -> null
         }
@@ -163,13 +172,21 @@ object InvoiceMail {
     /** Vinted emails: their format varies, so the AI reads them. */
     private fun vintedSales(ctx: Context, since: java.util.Date): List<SaleMail> {
         val s = Store.get(ctx)
+        val vintedFiles = mutableListOf<ByteArray?>(); val vintedLinks = mutableListOf<String>()
         if (!configured2(s) || !Gemini.configured(s)) return emptyList()
         val store = connect(s.str(K_ADDRESS2), s.str(K_PASSWORD2))
         val texts = try {
             val folder = openAll(store)
             val found = folder.search(AndTerm(FromStringTerm("vinted"), ReceivedDateTerm(ComparisonTerm.GE, since)))
             val t = found.sortedByDescending { it.receivedDate }.take(12).mapNotNull { m ->
-                runCatching { "SUBJECT: ${m.subject}\n" + bodyText(m).replace(Regex("<[^>]+>"), " ").replace(Regex("https?://\\S+"), "").replace(Regex("[ \\t]+"), " ").take(2500) }.getOrNull()
+                runCatching {
+                    val body = bodyText(m)
+                    val files = mutableListOf<Pair<String, ByteArray>>(); runCatching { pdfs(m, files) }
+                    vintedFiles += files.firstOrNull()?.second
+                    vintedLinks += Regex("https?://[^\\s\"'<>)]+", RegexOption.IGNORE_CASE).findAll(body).map { it.value }
+                        .firstOrNull { Regex("label|shipping|print", RegexOption.IGNORE_CASE).containsMatchIn(it) }.orEmpty()
+                    "SUBJECT: ${m.subject}\n" + body.replace(Regex("<[^>]+>"), " ").replace(Regex("https?://\\S+"), "").replace(Regex("[ \\t]+"), " ").take(2500)
+                }.getOrNull()
             }
             folder.close(false); t
         } finally { runCatching { store.close() } }
@@ -177,20 +194,22 @@ object InvoiceMail {
         val prompt = """
             These are emails from Vinted to a seller. For each one that is about an item the seller SOLD and needs to ship
             (sale / shipping label / time to ship), give the item title and who it ships to. Skip anything else.
-            Return ONLY JSON: {"sales":[{"title":"item title","buyer":"buyer's name or username","place":"City, ST zip"}]}
+            Return ONLY JSON: {"sales":[{"email":email number,"title":"item title","buyer":"buyer's name or username","place":"City, ST zip"}]}
 
         """.trimIndent() + texts.mapIndexed { i, t -> "=== EMAIL ${i + 1} ===\n$t" }.joinToString("\n\n")
         val out = Gemini.generate(s, org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)), json = true, maxTokens = 1500, lite = true)
         val a = runCatching { org.json.JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)).optJSONArray("sales") }.getOrNull() ?: return emptyList()
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
-            SaleMail("Vinted", "", it.optString("title"), it.optString("buyer"), it.optString("place"))
+            val i = it.optInt("email", 0) - 1
+            SaleMail("Vinted", "", it.optString("title"), it.optString("buyer"), it.optString("place"),
+                vintedLinks.getOrNull(i).orEmpty(), vintedFiles.getOrNull(i))
         }
     }
 
     /** Reads recent sale emails (Mercari/Depop here, Vinted from your other Gmail) and puts the buyer's name and town on the matching To ship item. */
     fun matchSaleEmails(ctx: Context): Int {
         val s = Store.get(ctx)
-        val waiting = Shipping.open(s).filter { it.buyer.isBlank() }
+        val waiting = Shipping.open(s).filter { it.buyer.isBlank() || (it.labelUrl.isBlank() && !Labels.fileFor(ctx, it).exists()) }
         if (waiting.isEmpty()) return 0
         val since = java.util.Date(waiting.minOf { it.soldAt } - 2L * 86_400_000)
         val mails = mutableListOf<SaleMail>()
@@ -221,7 +240,10 @@ object InvoiceMail {
                     }
                     ?: continue
                 used += hit
-                Shipping.update(s, t.soldAt, t.itemId) { it.copy(buyer = hit.buyer.take(60), place = hit.place.take(60)) }
+                Shipping.update(s, t.soldAt, t.itemId) {
+                    it.copy(buyer = it.buyer.ifBlank { hit.buyer.take(60) }, place = it.place.ifBlank { hit.place.take(60) }, labelUrl = it.labelUrl.ifBlank { hit.labelUrl })
+                }
+                hit.labelPdf?.let { Labels.save(ctx, t, it) }
                 n++
             }
         }
