@@ -185,6 +185,7 @@ object SyncEngine {
 
         // 2. Other marketplace listings, a few at a time. Each listing there is one unit (Depop: see below).
         var unknown = 0
+        val unreadable = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val jobs = active.flatMap { item ->
             listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED).mapNotNull { p ->
                 if (p == Platform.VINTED && vintedDone) return@mapNotNull null
@@ -206,7 +207,7 @@ object SyncEngine {
         for ((item, p, r) in results) {
             if (true) {
                 val l = item.listing(p)
-                if (r == SoldCheck.UNKNOWN) { unknown++; ActivityLog.add("check", "Couldn't read ${p.label} listing for ${item.title.take(50)}") }
+                if (r == SoldCheck.UNKNOWN) { unknown++; unreadable += "${item.title.take(30)} (${p.label})"; ActivityLog.add("check", "Couldn't read ${p.label} listing for ${item.title.take(50)}") }
                 if (p == Platform.DEPOP) {
                     // Depop listings can have a quantity: each drop in Depop's count is a sale there.
                     val key = "depop_qty_" + item.id
@@ -301,7 +302,11 @@ object SyncEngine {
         val summary = when {
             events.isEmpty() -> "No new sales"
             else -> "$units new sale(s)"
-        } + if (unknown > 0) " · $unknown listing(s) couldn't be read" else ""
+        } + when {
+            unknown == 0 -> ""
+            unknown <= 2 -> " · couldn't read " + unreadable.joinToString(", ")
+            else -> " · $unknown listing(s) couldn't be read (see Activity log)"
+        }
         val stamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date())
         val full = (listOf("Last check $stamp: $summary") + log).joinToString("\n")
         ActivityLog.add("check", "Sale check: $summary" + if (log.isNotEmpty()) " · " + log.joinToString(" · ").take(300) else "")

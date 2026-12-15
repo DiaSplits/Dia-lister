@@ -15,8 +15,8 @@ android {
         applicationId = "shop.diasplits.lister"
         minSdk = 26
         targetSdk = 35
-        versionCode = 86
-        versionName = "0.87"
+        versionCode = 87
+        versionName = "0.88"
     }
 
     // A fixed personal key, so each new build installs over the old one and keeps your data.
