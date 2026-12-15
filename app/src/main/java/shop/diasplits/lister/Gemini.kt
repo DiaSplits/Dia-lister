@@ -57,6 +57,21 @@ object Gemini {
         return chain.firstOrNull { it.lowercase() !in gone } ?: chain.first()
     }
 
+    /**
+     * Removes repeats from a title, e.g. "Super Sonico - Super Sonico - Trio-Try-iT" → "Super Sonico - Trio-Try-iT".
+     */
+    fun tidyTitle(t: String): String {
+        fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+        // 1. Drop a " - " / " | " section that repeats an earlier one.
+        val parts = t.split(Regex("\\s+[-–|·]\\s+"))
+        val seen = mutableListOf<String>()
+        val kept = parts.filter { p -> val n = norm(p); if (n.isBlank() || n in seen) false else { seen += n; true } }
+        var out = kept.joinToString(" - ")
+        // 2. Collapse a phrase repeated right after itself ("Super Sonico Super Sonico").
+        out = out.replace(Regex("(?i)\\b([\\p{L}\\p{N}][\\p{L}\\p{N}' .-]{2,40}?)(?:\\s*[-–|:,]?\\s+)\\1\\b"), "$1")
+        return out.replace(Regex("\\s{2,}"), " ").trim()
+    }
+
     /** Forget today's "used up" marks (e.g. after a fix, or when you know a model still has requests left). */
     fun clearUsedUp(store: Store) { store.setStr(K.GEMINI_USED_UP, ""); store.setLong(K.GEMINI_BACKUP_UNTIL, 0) }
 
@@ -295,7 +310,7 @@ object Gemini {
             """
 
             Reply with JSON only, in this shape:
-            {"title": "max 80 characters, keyword-rich, the way the seller titles things",
+            {"title": "max 80 characters, keyword-rich, the way the seller titles things. Never repeat a word or name: if the series and the character are the same (e.g. Super Sonico, Hatsune Miku), write it once. Use the spare characters for useful keywords instead (product line, maker, version)",
              "description": "the full listing description",
              "brand": "manufacturer or brand",
              "category": "short item type, e.g. Acrylic stand",
@@ -322,7 +337,7 @@ object Gemini {
         val o = JSONObject(extractJson(generate(store, parts, true, maxTokens = 1500)))
         val est = o.opt("price_estimate_usd")
         return Suggestion(
-            title = o.optString("title").take(80),
+            title = tidyTitle(o.optString("title")).take(80),
             description = o.optString("description"),
             brand = o.optString("brand"),
             category = o.optString("category"),
