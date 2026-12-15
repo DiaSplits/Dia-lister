@@ -288,6 +288,7 @@ object SyncEngine {
             withContext(Dispatchers.IO) { runCatching { DiscordFeed.automatic(ctx) } }
             withContext(Dispatchers.IO) { runCatching { Backup.automatic(ctx) } }
             runCatching { Unity.automatic(ctx) }
+            runCatching { Revenue.automatic(ctx) }
         }
         if (quick) background.launch { extras() } else extras()
 

@@ -355,6 +355,7 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
 
 @Composable
 private fun LineCard(l: SupplyLine, onArrived: (() -> Unit)?, onList: (() -> Unit)?, onSetMonth: (() -> Unit)?) {
+    val ctx = LocalContext.current
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (l.image.isNotBlank()) {
@@ -382,6 +383,7 @@ private fun LineCard(l: SupplyLine, onArrived: (() -> Unit)?, onList: (() -> Uni
                     onArrived?.let { TextButton(onClick = it) { Text("Arrived") } }
                     onList?.let { TextButton(onClick = it) { Text(if (l.itemId.isBlank()) "Make listing" else "Open listing") } }
                     onSetMonth?.let { TextButton(onClick = it) { Text("Month") } }
+                    if (l.image.isNotBlank()) TextButton(onClick = { Unity.rejectImage(ctx, l.sku, l.image) }) { Text("Wrong photo") }
                 }
             }
         }

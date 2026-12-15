@@ -1,0 +1,215 @@
+package shop.diasplits.lister
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** One sale's money, as the platform reports it. Amounts in cents; -1 = not shown. */
+data class MoneySale(
+    val title: String,
+    val date: String,      // yyyy-MM-dd if known
+    val priceCents: Long,
+    val feeCents: Long,
+    val netCents: Long,
+    val status: String,    // pending / available / paid_out / cancelled
+    val availableOn: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().put("title", title).put("date", date).put("price", priceCents).put("fee", feeCents)
+        .put("net", netCents).put("status", status).put("availableOn", availableOn)
+    companion object {
+        fun fromJson(o: JSONObject) = MoneySale(o.optString("title"), o.optString("date"), o.optLong("price", -1), o.optLong("fee", -1),
+            o.optLong("net", -1), o.optString("status"), o.optString("availableOn"))
+    }
+}
+
+/** What a platform says you have coming / waiting / paid. */
+data class PlatformMoney(
+    val source: String,     // "Mercari", "Depop", "Vinted", "Website", "Card reader"
+    val pendingCents: Long, // on its way (buyer hasn't received / rated yet, or Stripe pending)
+    val availableCents: Long, // in your balance, ready to withdraw
+    val sales: List<MoneySale>,
+    val updatedAt: Long,
+    val note: String = "",  // problem reading it, if any
+) {
+    fun toJson(): JSONObject = JSONObject().put("source", source).put("pending", pendingCents).put("available", availableCents)
+        .put("sales", JSONArray().apply { sales.forEach { put(it.toJson()) } }).put("updatedAt", updatedAt).put("note", note)
+    companion object {
+        fun fromJson(o: JSONObject) = PlatformMoney(
+            o.optString("source"), o.optLong("pending", -1), o.optLong("available", -1),
+            o.optJSONArray("sales")?.let { a -> (0 until a.length()).map { MoneySale.fromJson(a.getJSONObject(it)) } } ?: emptyList(),
+            o.optLong("updatedAt"), o.optString("note"),
+        )
+    }
+}
+
+/**
+ * Your online money, read from your real accounts:
+ * Stripe (website + card reader) through its API, and Mercari / Depop / Vinted by reading your
+ * balance and sales pages with your logins (the AI pulls the numbers off the page).
+ */
+object Revenue {
+    private val _data = MutableStateFlow<List<PlatformMoney>>(emptyList())
+    val data: StateFlow<List<PlatformMoney>> = _data
+    private var file: File? = null
+
+    fun load(ctx: Context): List<PlatformMoney> {
+        if (file == null) {
+            file = File(ctx.filesDir, "revenue.json")
+            _data.value = runCatching {
+                val a = JSONArray(file!!.readText()); (0 until a.length()).map { PlatformMoney.fromJson(a.getJSONObject(it)) }
+            }.getOrDefault(emptyList())
+        }
+        return _data.value
+    }
+
+    private fun put(ctx: Context, m: PlatformMoney) {
+        load(ctx)
+        val list = _data.value.filter { it.source != m.source } + m
+        _data.value = list.sortedBy { ORDER.indexOf(it.source).let { i -> if (i < 0) 99 else i } }
+        runCatching { file!!.writeText(JSONArray().apply { _data.value.forEach { put(it.toJson()) } }.toString()) }
+    }
+
+    private val ORDER = listOf("Mercari", "Depop", "Vinted", "Website", "Card reader")
+
+    // ---------------- Stripe: exact numbers ----------------
+
+    private fun day(sec: Long) = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(sec * 1000))
+
+    /** Website and card-reader payments from Stripe: exact fee, net and the date each becomes available. */
+    private fun stripe(ctx: Context) {
+        val s = Store.get(ctx)
+        if (!StripeSync.configured(s)) return
+        try {
+            val since = System.currentTimeMillis() / 1000 - 60L * 86_400
+            val r = StripeSync.call(s, "GET", "/balance_transactions", query = mapOf(
+                "limit" to "100", "created[gte]" to "$since", "type" to "charge", "expand[]" to "data.source",
+            ))
+            val web = mutableListOf<MoneySale>(); val pos = mutableListOf<MoneySale>()
+            val arr = r.optJSONArray("data") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val t = arr.getJSONObject(i)
+                val src = t.optJSONObject("source")
+                val present = src?.optJSONObject("payment_method_details")?.optString("type")?.endsWith("_present") == true
+                val title = (src?.optString("description")?.takeIf { it.isNotBlank() && it != "null" } ?: t.optString("description")).ifBlank { "Payment" }
+                val sale = MoneySale(
+                    title = title.take(80), date = day(t.optLong("created")), priceCents = t.optLong("amount"),
+                    feeCents = t.optLong("fee"), netCents = t.optLong("net"),
+                    status = if (t.optString("status") == "available") "available" else "pending",
+                    availableOn = day(t.optLong("available_on")),
+                )
+                if (present) pos += sale else web += sale
+            }
+            val now = System.currentTimeMillis()
+            fun total(l: List<MoneySale>, st: String) = l.filter { it.status == st }.sumOf { it.netCents }
+            put(ctx, PlatformMoney("Website", total(web, "pending"), total(web, "available"), web, now))
+            put(ctx, PlatformMoney("Card reader", total(pos, "pending"), total(pos, "available"), pos, now))
+        } catch (e: Exception) {
+            val msg = if ((e.message ?: "").contains("permission", true) || (e.message ?: "").contains("403"))
+                "Your Stripe key needs \"Balance\" read permission." else (e.message ?: "Couldn't read Stripe")
+            put(ctx, PlatformMoney("Website", -1, -1, emptyList(), System.currentTimeMillis(), msg))
+            ActivityLog.add("error", "Stripe payouts: $msg")
+        }
+    }
+
+    // ---------------- Marketplaces: read your own pages ----------------
+
+    /** Waits for the page to finish filling in, then returns its visible text. */
+    private const val TEXT_JS = """
+        async function(){
+          var wait = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };
+          var last = -1, same = 0;
+          for (var i = 0; i < 20; i++) {
+            var n = (document.body && document.body.innerText || '').length;
+            if (n > 300 && n === last) { same++; if (same >= 2) break; } else same = 0;
+            last = n; await wait(600);
+          }
+          return JSON.stringify({url: location.href, text: (document.body.innerText || '').slice(0, 14000)});
+        }
+    """
+
+    private val PAGES = mapOf(
+        Platform.MERCARI to listOf("https://www.mercari.com/mypage/balance/", "https://www.mercari.com/mypage/listings/in_progress/"),
+        Platform.DEPOP to listOf("https://www.depop.com/sellinghub/sold-items/", "https://www.depop.com/settings/balance/"),
+        Platform.VINTED to listOf("https://www.vinted.com/wallet/balance", "https://www.vinted.com/my_orders/sold"),
+    )
+
+    private suspend fun marketplace(ctx: Context, p: Platform) {
+        val s = Store.get(ctx)
+        if (!s.bool(K.connected(p), false)) return
+        val texts = mutableListOf<String>()
+        for (u in PAGES[p].orEmpty()) {
+            val raw = PageReader.evalAsync(ctx, u, TEXT_JS, timeoutMs = 30_000) ?: continue
+            val o = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            val url = o.optString("url"); val text = o.optString("text")
+            if (url.contains("login", true) || url.contains("signin", true)) {
+                put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Logged out of ${p.label} in the app. Log in again in Settings."))
+                return
+            }
+            ActivityLog.add("check", "Read ${p.label} page ${url.substringAfter(".com")} (${text.length} characters)")
+            if (text.length > 100) texts += "PAGE $url\n$text"
+        }
+        if (texts.isEmpty()) {
+            put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Couldn't open your ${p.label} balance pages."))
+            return
+        }
+        if (!Gemini.configured(s)) { put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Add a Gemini key to read the amounts.")); return }
+        val prompt = """
+            These are the seller's own ${p.label} account pages (balance / sold items), as plain text.
+            Pull out the seller's money. Only use numbers that are on the pages; use null if something isn't shown.
+            Return ONLY JSON:
+            {"pending_total": dollars on the way (not yet released) or null,
+             "available_total": dollars ready to withdraw / in balance or null,
+             "sales":[{"title":"item name","date":"YYYY-MM-DD or empty","price":dollars or null,"fees":dollars or null,
+                       "net":dollars the seller gets or null,"status":"pending|available|paid_out|cancelled|to_ship"}]}
+            "pending" = sold but money not released yet (awaiting shipment, in transit, waiting for buyer to rate/confirm).
+
+            ${texts.joinToString("\n\n").take(24000)}
+        """.trimIndent()
+        try {
+            val out = Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 2500, lite = true)
+            val o = JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1))
+            fun c(v: Any?): Long = when (v) {
+                is Number -> Math.round(v.toDouble() * 100)
+                is String -> v.replace(Regex("[^0-9.]"), "").toDoubleOrNull()?.let { Math.round(it * 100) } ?: -1
+                else -> -1
+            }
+            val sales = o.optJSONArray("sales")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    val x = a.optJSONObject(i) ?: return@mapNotNull null
+                    MoneySale(x.optString("title").take(80), x.optString("date"), c(x.opt("price")), c(x.opt("fees")), c(x.opt("net")), x.optString("status", "pending"))
+                }
+            } ?: emptyList()
+            put(ctx, PlatformMoney(p.label, c(o.opt("pending_total")), c(o.opt("available_total")), sales, System.currentTimeMillis()))
+        } catch (e: Exception) {
+            put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Couldn't read the amounts: ${e.message?.take(120)}"))
+        }
+    }
+
+    /** Reads every connected account. Takes a minute or two. */
+    suspend fun refresh(ctx: Context, progress: (String) -> Unit = {}): String {
+        load(ctx)
+        progress("Reading Stripe (website + card reader)…")
+        withContext(Dispatchers.IO) { stripe(ctx) }
+        for (p in listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED)) {
+            progress("Reading your ${p.label} balance…")
+            runCatching { marketplace(ctx, p) }
+        }
+        Store.get(ctx).setLong("revenue_updated", System.currentTimeMillis())
+        val d = _data.value
+        val pending = d.filter { it.pendingCents > 0 }.sumOf { it.pendingCents }
+        val avail = d.filter { it.availableCents > 0 }.sumOf { it.availableCents }
+        return "On its way ${EventStore.money(pending)} · ready ${EventStore.money(avail)}".also { ActivityLog.add("info", "Money check: $it") }
+    }
+
+    /** Daily, from the background check. */
+    suspend fun automatic(ctx: Context) {
+        val s = Store.get(ctx)
+        if (System.currentTimeMillis() - s.long("revenue_updated", 0) < 20L * 3600_000) return
+        refresh(ctx)
+    }
+}

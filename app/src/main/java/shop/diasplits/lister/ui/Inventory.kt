@@ -91,7 +91,7 @@ import java.io.File
 @Composable
 fun InventoryScreen(
     store: Store, onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit,
-    onCheckout: () -> Unit = {}, onEvents: () -> Unit = {}, onIncoming: () -> Unit = {},
+    onCheckout: () -> Unit = {}, onEvents: () -> Unit = {}, onIncoming: () -> Unit = {}, onRevenue: () -> Unit = {},
 ) {
     val allItems by store.items.collectAsState()
     val ctx = LocalContext.current
@@ -239,6 +239,32 @@ fun InventoryScreen(
                                 modifier = Modifier.padding(top = 12.dp),
                             )
                         }
+                    }
+                }
+            }
+
+            // Online money
+            item {
+                remember { shop.diasplits.lister.Revenue.load(ctx) }
+                val money by shop.diasplits.lister.Revenue.data.collectAsState()
+                val pend = money.filter { it.pendingCents > 0 }.sumOf { it.pendingCents }
+                val ready = money.filter { it.availableCents > 0 }.sumOf { it.availableCents }
+                Surface(
+                    onClick = onRevenue,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth().doodleCard(variant = 0, seed = 111),
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("💰 Online money", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (money.isEmpty()) "See what's on its way from Mercari, Depop, Vinted and your website"
+                                else "${shop.diasplits.lister.EventStore.money(pend)} on its way · ${shop.diasplits.lister.EventStore.money(ready)} ready",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text("›", style = MaterialTheme.typography.headlineMedium)
                     }
                 }
             }

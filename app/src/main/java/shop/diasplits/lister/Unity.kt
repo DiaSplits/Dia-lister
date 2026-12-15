@@ -358,6 +358,22 @@ object Unity {
         })()
     """
 
+    /** Photos you marked as wrong, by barcode, so the search picks a different one next time. */
+    fun rejectImage(ctx: Context, sku: String, url: String) {
+        val s = Store.get(ctx)
+        val o = runCatching { JSONObject(s.str("unity_bad_images")) }.getOrDefault(JSONObject())
+        val a = o.optJSONArray(sku) ?: JSONArray()
+        a.put(url); o.put(sku, a); s.setStr("unity_bad_images", o.toString())
+        SupplyStore.get(ctx).updateAll { x -> if (x.sku == sku) x.copy(image = "") else x }
+        ActivityLog.add("unity", "Photo marked wrong for $sku")
+    }
+
+    private fun rejected(ctx: Context, sku: String): Set<String> {
+        val o = runCatching { JSONObject(Store.get(ctx).str("unity_bad_images")) }.getOrDefault(JSONObject())
+        val a = o.optJSONArray(sku) ?: return emptySet()
+        return (0 until a.length()).map { a.getString(it) }.toSet()
+    }
+
     private suspend fun unityImage(ctx: Context, sku: String): String? {
         val s = runCatching { run(ctx, "$BASE/catalogsearch/result/?q=$sku", UNITY_IMG_JS) }.getOrNull() ?: return null
         if (s.optString("sku") == sku && s.optString("img").startsWith("http")) return s.optString("img")
@@ -369,11 +385,11 @@ object Unity {
         return null
     }
 
-    private suspend fun bingImage(ctx: Context, query: String): String? {
+    private suspend fun bingImage(ctx: Context, query: String, skip: Set<String> = emptySet()): String? {
         val url = "https://www.bing.com/images/search?q=" + java.net.URLEncoder.encode(query, "UTF-8") + "&first=1"
         val raw = PageReader.eval(ctx, url, BING_JS, settleMs = 2000, timeoutMs = 20_000) ?: return null
         val a = runCatching { JSONObject(raw).optJSONArray("imgs") }.getOrNull() ?: return null
-        return (0 until a.length()).map { a.getString(it) }.firstOrNull { it.startsWith("http") && !it.contains(".svg") }
+        return (0 until a.length()).map { a.getString(it) }.firstOrNull { it.startsWith("http") && !it.contains(".svg") && it !in skip }
     }
 
     /**
@@ -393,10 +409,11 @@ object Unity {
                     gate.acquire()
                     try {
                         val name = l.name.removeSuffix(" Pre Order").trim()
-                        var img = unityImage(ctx, l.sku)
+                        val bad = rejected(ctx, l.sku)
+                        var img = unityImage(ctx, l.sku)?.takeIf { it !in bad }
                         if (img != null) synchronized(lock) { fromUnity++ }
-                        if (img == null) img = bingImage(ctx, l.sku)
-                        if (img == null) img = bingImage(ctx, name + (if (l.manufacturer.isNotBlank()) " " + l.manufacturer else "") + " figure")
+                        if (img == null) img = bingImage(ctx, l.sku, bad)
+                        if (img == null) img = bingImage(ctx, name + (if (l.manufacturer.isNotBlank()) " " + l.manufacturer else "") + " figure", bad)
                         if (img != null) {
                             ss.updateAll { x -> if (x.sku == l.sku && x.image.isBlank()) x.copy(image = img) else x }
                             synchronized(lock) { got++ }

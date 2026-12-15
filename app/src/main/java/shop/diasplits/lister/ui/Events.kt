@@ -603,7 +603,7 @@ private fun WhiteCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Stat(label: String, value: String, modifier: Modifier = Modifier, light: Boolean = false) {
+fun Stat(label: String, value: String, modifier: Modifier = Modifier, light: Boolean = false) {
     Surface(
         color = if (light) Color.White.copy(alpha = 0.55f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
         shape = RoundedCornerShape(16.dp), modifier = modifier,
