@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -140,7 +143,9 @@ private fun CameraBody(onDone: (List<File>) -> Unit, onCancel: () -> Unit) {
             }
         }
 
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+        // Dialogs often get no navigation-bar insets, so keep clear of the home/back buttons either way.
+        val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = maxOf(navInset, 64.dp) + 20.dp)) {
             error?.let { Text(it, color = Color(0xFFFFB4C6), modifier = Modifier.padding(16.dp)) }
             // thumbnails (tap one to remove it)
             if (shots.isNotEmpty()) {
