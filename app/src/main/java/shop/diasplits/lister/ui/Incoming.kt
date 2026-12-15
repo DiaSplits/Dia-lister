@@ -102,7 +102,6 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         u?.let { msg = null; fileShipments = runCatching { Unity.readInvoicesFile(ctx, it) }.getOrElse { e -> msg = e.message; null } }
     }
-    val shipments by ss.shipments.collectAsState()
     LaunchedEffect(IncomingShare.pendingInvoice) {
         IncomingShare.pendingInvoice?.let { u -> IncomingShare.pendingInvoice = null; readInvoice(u) }
     }
