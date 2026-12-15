@@ -97,7 +97,10 @@ object Labels {
                 else if (start >= 0) { blank++; if (blank >= gap) { blocks += start..(y - blank); start = -1; blank = 0 } }
             }
             if (start >= 0) blocks += start..(bh - 1 - blank)
-            data class Box(val l: Int, val t: Int, val r: Int, val b: Int) { val w get() = r - l; val h get() = b - t }
+            data class Box(val l: Int, val t: Int, val r: Int, val b: Int) {
+                val w: Int get() = r - l
+                val h: Int get() = b - t
+            }
             val boxes = blocks.filter { it.last - it.first > dpi / 2 }.mapNotNull { rows ->
                 var l = bw; var rr = -1
                 for (y in rows) { val o = y * bw; for (x in 0 until bw) if (dark(o + x)) { if (x < l) l = x; if (x > rr) rr = x } }
