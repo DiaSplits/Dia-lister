@@ -132,7 +132,7 @@ object SyncEngine {
             for (p in listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED)) {
                 val l = item.listing(p)
                 if (l.state != ListingState.LISTED || (l.url.isBlank() && l.listingId.isBlank())) continue
-                val r = try { Marketplaces.checkSold(p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }
+                val r = try { Marketplaces.checkSold(ctx, p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }
                 if (r == SoldCheck.UNKNOWN) unknown++
                 if (r == SoldCheck.SOLD) events += SaleEvent(item.id, p, 1)
             }

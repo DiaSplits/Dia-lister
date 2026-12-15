@@ -448,6 +448,15 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
 
             Section("Sale checks")
             Text("The app checks for sales about once an hour.", style = MaterialTheme.typography.bodySmall)
+            val listening = remember { shop.diasplits.lister.SaleListener.enabled(ctx) }
+            Text(
+                if (listening) "✓ Instant checks are on: when the Mercari, Depop or Vinted app says something sold, DiaLister checks right away."
+                else "Turn on instant checks: allow DiaLister to see notifications, and it checks for a sale the moment the Mercari, Depop or Vinted app says something sold. It only looks at those three apps.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!listening) OutlinedButton(onClick = {
+                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }) { Text("Turn on instant sale checks") }
             if (syncMsg.isNotBlank()) Text(syncMsg, style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
                 saveAll()

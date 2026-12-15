@@ -1,5 +1,7 @@
 package shop.diasplits.lister
 
+import android.content.Context
+
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -103,43 +105,77 @@ object Marketplaces {
         return null
     }
 
-    suspend fun checkSold(p: Platform, l: PlatformListing): SoldCheck {
+    private fun mercariStatus(html: String, id: String): SoldCheck {
+        val st = near(html, id, Regex("\"(?:status|itemStatus)\"\\s*:\\s*\"([A-Za-z_]+)\""))?.lowercase() ?: return SoldCheck.UNKNOWN
+        return when {
+            "sold" in st || "trading" in st || "complete" in st -> SoldCheck.SOLD
+            "on_sale" in st || "onsale" in st || "active" in st -> SoldCheck.ACTIVE
+            else -> SoldCheck.UNKNOWN
+        }
+    }
+
+    private fun depopStatus(html: String, id: String): SoldCheck {
+        val v = near(html, id, Regex("\"(?:sold|isSold|status|productStatus)\"\\s*:\\s*\"?([A-Za-z_]+)\"?"))?.lowercase()
+        when {
+            v == null -> {}
+            v == "true" || v == "sold" || v == "purchased" -> return SoldCheck.SOLD
+            v == "false" || "onsale" in v || "on_sale" in v || v == "active" -> return SoldCheck.ACTIVE
+        }
+        // Rendered page: a "Sold" label and no way to buy it.
+        // (Only specific phrases: the page also shows "Sold" badges on other people's items.)
+        val sold = Regex("This item (?:is|has been) sold|item has sold|You sold this item", RegexOption.IGNORE_CASE).containsMatchIn(html)
+        val buyable = Regex(">\\s*(Buy now|Add to bag|Make offer|Edit item|Edit listing)\\s*<", RegexOption.IGNORE_CASE).containsMatchIn(html)
+        return when { sold && !buyable -> SoldCheck.SOLD; buyable -> SoldCheck.ACTIVE; else -> SoldCheck.UNKNOWN }
+    }
+
+    /** Depop's own API with your login (most reliable for Depop). */
+    private suspend fun depopApi(id: String): SoldCheck {
+        val token = cookieValue(cookies(Platform.DEPOP.home), "access_token")
+        if (token.isBlank()) return SoldCheck.UNKNOWN
+        for (u in listOf("https://webapi.depop.com/api/v2/products/$id/", "https://webapi.depop.com/api/v1/products/$id/")) {
+            val r = Request.Builder().url(u)
+                .header("Authorization", "Bearer $token")
+                .header("User-Agent", Http.userAgent)
+                .header("Accept", "application/json")
+                .build()
+            val (code, body) = runCatching { withContext(Dispatchers.IO) { Http.call(r) } }.getOrNull() ?: continue
+            if (code !in 200..299) continue
+            val o = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            val st = o.optString("status").lowercase()
+            if (o.optBoolean("sold") || o.optBoolean("isSold") || st == "sold" || st == "purchased") return SoldCheck.SOLD
+            if (st.contains("onsale") || st.contains("on_sale") || st == "active" || o.has("sold")) return SoldCheck.ACTIVE
+        }
+        return SoldCheck.UNKNOWN
+    }
+
+    suspend fun checkSold(ctx: Context, p: Platform, l: PlatformListing): SoldCheck {
         val id = l.listingId.ifBlank { parseListing(p, l.url) ?: return SoldCheck.UNKNOWN }
+        val url = canonicalUrl(p, id)
         return when (p) {
             Platform.MERCARI -> {
-                val (code, html) = get(canonicalUrl(p, id), p.home)
-                if (code !in 200..299) return SoldCheck.UNKNOWN
-                val st = near(html, id, Regex("\"(?:status|itemStatus)\"\\s*:\\s*\"([A-Za-z_]+)\""))
-                    ?.lowercase() ?: return SoldCheck.UNKNOWN
-                when {
-                    "sold" in st || "trading" in st || "complete" in st -> SoldCheck.SOLD
-                    "on_sale" in st || "onsale" in st || "active" in st -> SoldCheck.ACTIVE
-                    else -> SoldCheck.UNKNOWN
-                }
+                val (code, html) = runCatching { get(url, p.home) }.getOrDefault(0 to "")
+                val quick = if (code in 200..299) mercariStatus(html, id) else SoldCheck.UNKNOWN
+                if (quick != SoldCheck.UNKNOWN) quick
+                else PageReader.html(ctx, url)?.let { mercariStatus(it, id) } ?: SoldCheck.UNKNOWN
             }
             Platform.DEPOP -> {
-                val (code, html) = get(canonicalUrl(p, id), p.home)
-                if (code !in 200..299) return SoldCheck.UNKNOWN
-                val v = near(html, id, Regex("\"(?:sold|isSold|status)\"\\s*:\\s*\"?([A-Za-z_]+)\"?"))
-                    ?.lowercase() ?: return SoldCheck.UNKNOWN
-                when {
-                    v == "true" || v == "sold" -> SoldCheck.SOLD
-                    v == "false" || "onsale" in v || "on_sale" in v || v == "active" -> SoldCheck.ACTIVE
-                    else -> SoldCheck.UNKNOWN
-                }
+                val api = depopApi(id)
+                if (api != SoldCheck.UNKNOWN) return api
+                val (code, html) = runCatching { get(url, p.home) }.getOrDefault(0 to "")
+                val quick = if (code in 200..299) depopStatus(html, id) else SoldCheck.UNKNOWN
+                if (quick != SoldCheck.UNKNOWN) quick
+                else PageReader.html(ctx, url)?.let { depopStatus(it, id) } ?: SoldCheck.UNKNOWN
             }
             Platform.VINTED -> {
-                val (code, body) = get("https://www.vinted.com/api/v2/items/$id", p.home, "application/json")
+                val (code, body) = runCatching { get("https://www.vinted.com/api/v2/items/$id", p.home, "application/json") }.getOrDefault(0 to "")
                 if (code in 200..299) {
                     val item = runCatching { JSONObject(body).optJSONObject("item") }.getOrNull()
                     if (item != null) {
-                        return if (item.optBoolean("is_closed") || item.optBoolean("is_sold")) SoldCheck.SOLD
-                        else SoldCheck.ACTIVE
+                        return if (item.optBoolean("is_closed") || item.optBoolean("is_sold")) SoldCheck.SOLD else SoldCheck.ACTIVE
                     }
                 }
-                val (c2, html) = get(canonicalUrl(p, id), p.home)
-                if (c2 !in 200..299) return SoldCheck.UNKNOWN
-                when (near(html, id, Regex("\"(?:is_closed|isClosed)\"\\s*:\\s*(true|false)"))) {
+                val html = PageReader.html(ctx, url) ?: return SoldCheck.UNKNOWN
+                when (near(html, id, Regex("\"(?:is_closed|isClosed|is_sold)\"\\s*:\\s*(true|false)"))) {
                     "true" -> SoldCheck.SOLD
                     "false" -> SoldCheck.ACTIVE
                     else -> SoldCheck.UNKNOWN
