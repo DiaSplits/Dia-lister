@@ -26,13 +26,14 @@ jobs:
           curl -fsSL --create-dirs -o app/src/main/res/font/nunito.ttf \
             "https://github.com/google/fonts/raw/main/ofl/nunito/Nunito%5Bwght%5D.ttf"
 
-      # The signing key lives in encrypted repo secrets (falls back to the file while it's still in the repo).
+      # The signing key lives in encrypted repo secrets.
       - name: Signing key
         env:
           KS: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         run: |
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > app/personal.keystore; echo "Using key from secrets"; fi
-          test -f app/personal.keystore
+          test -n "$KS" || { echo "SIGNING_KEYSTORE_B64 secret is missing"; exit 1; }
+          echo "$KS" | base64 -d > app/personal.keystore
+          echo "Using key from secrets"
 
       - name: Build
         env:

@@ -6,3 +6,7 @@ local.properties
 *.iml
 .DS_Store
 app/src/main/res/font/nunito.ttf
+
+# Signing key comes from GitHub secrets
+*.keystore
+*.jks

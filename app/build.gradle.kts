@@ -12,15 +12,15 @@ android {
         applicationId = "shop.diasplits.lister"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "0.61"
+        versionCode = 61
+        versionName = "0.62"
     }
 
     // A fixed personal key, so each new build installs over the old one and keeps your data.
     signingConfigs {
         create("personal") {
             // Key file + password come from the build's encrypted secrets.
-            val pw = System.getenv("SIGNING_PASSWORD")?.takeIf { it.isNotBlank() } ?: "dialister"
+            val pw = System.getenv("SIGNING_PASSWORD").orEmpty()
             storeFile = file("personal.keystore")
             storePassword = pw
             keyAlias = "dialister"
