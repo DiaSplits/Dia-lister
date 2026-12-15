@@ -2,6 +2,9 @@ package shop.diasplits.lister
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -259,10 +262,10 @@ object Revenue {
     private suspend fun exactAmounts(ctx: Context, p: Platform, sales: List<MoneySale>, links: List<Pair<String, String>>): Map<String, Long> {
         val out = java.util.concurrent.ConcurrentHashMap<String, Long>()
         val host = when (p) { Platform.DEPOP -> "depop.com"; Platform.MERCARI -> "mercari.com"; else -> return out }
-        val gate = kotlinx.coroutines.sync.Semaphore(3)
-        kotlinx.coroutines.coroutineScope {
+        val gate = Semaphore(3)
+        coroutineScope {
             sales.take(20).map { s ->
-                kotlinx.coroutines.async {
+                async {
                     val key = norm(s.title.removeSuffix("...").removeSuffix("…")).take(18)
                     if (key.length < 6) return@async
                     val link = links.firstOrNull { (t, h) -> h.contains(host) && norm(t).contains(key) }?.second ?: return@async
