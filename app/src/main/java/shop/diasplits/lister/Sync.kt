@@ -21,7 +21,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -184,10 +187,10 @@ object SyncEngine {
                 if (l.state != ListingState.LISTED || (l.url.isBlank() && l.listingId.isBlank())) null else Triple(item, p, l)
             }
         }
-        val gate = kotlinx.coroutines.sync.Semaphore(4)
-        val results = kotlinx.coroutines.coroutineScope {
+        val gate = Semaphore(4)
+        val results: List<Triple<Item, Platform, SoldCheck>> = coroutineScope {
             jobs.map { (item, p, l) ->
-                kotlinx.coroutines.async {
+                async {
                     gate.acquire()
                     try { Triple(item, p, try { Marketplaces.checkSold(ctx, p, l) } catch (e: Exception) { SoldCheck.UNKNOWN }) }
                     finally { gate.release() }
