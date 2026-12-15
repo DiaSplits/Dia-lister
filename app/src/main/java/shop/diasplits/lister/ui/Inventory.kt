@@ -27,6 +27,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -111,6 +114,7 @@ fun InventoryScreen(
     val toRelist = allItems.count { it.needsRelist.isNotEmpty() }
     val staleDays = remember { store.str(K.STALE_DAYS).toIntOrNull() ?: 30 }
     val oldCount = allItems.count { !it.sold && staleDays > 0 && it.ageDays >= staleDays }
+    var shipMsg by remember { mutableStateOf<String?>(null) }
     val shipTasks by remember { shop.diasplits.lister.Shipping.load(store); shop.diasplits.lister.Shipping.tasks }.collectAsState()
 
     fun refresh() {
@@ -302,6 +306,7 @@ fun InventoryScreen(
 
             // To ship
             val openShips = shipTasks.filter { !it.shipped }
+            shipMsg?.let { m -> item { Text(m, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp)) } }
             if (openShips.isNotEmpty()) item {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -312,8 +317,9 @@ fun InventoryScreen(
                         Text("📦 To ship (${openShips.size})", style = MaterialTheme.typography.titleMedium)
                         openShips.sortedBy { it.shipBy }.forEach { t ->
                             val hoursLeft = ((t.shipBy - System.currentTimeMillis()) / 3_600_000L)
+                            var rowMenu by remember(t.soldAt, t.itemId) { mutableStateOf(false) }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
+                                Column(Modifier.weight(1f).clickable { onOpen(t.itemId) }) {
                                     Text((if (t.units > 1) "${t.units}× " else "") + t.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         "${t.platform} · ${t.box.ifBlank { "pick a box" }} · " +
@@ -328,6 +334,19 @@ fun InventoryScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Pill("Shipped", false) {
                                     shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(shipped = true) }
+                                }
+                                Box {
+                                    TextButton(onClick = { rowMenu = true }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("⋯") }
+                                    DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
+                                        DropdownMenuItem(text = { Text("Didn't get paid — undo sale") }, onClick = {
+                                            rowMenu = false
+                                            scope.launch { shipMsg = shop.diasplits.lister.SyncEngine.undoSale(ctx, t.itemId) }
+                                        })
+                                        DropdownMenuItem(text = { Text("Remove from To ship") }, onClick = {
+                                            rowMenu = false
+                                            shop.diasplits.lister.Shipping.remove(store, t.soldAt, t.itemId)
+                                        })
+                                    }
                                 }
                             }
                         }

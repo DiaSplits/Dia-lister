@@ -276,6 +276,8 @@ object SyncEngine {
             }
         }
 
+        // Skip a sale you undid in the last 3 days (an unpaid offer can still show as sold for a while).
+        events.removeAll { e -> now - store.long("undo_${e.itemId}_${e.platform?.name}", 0) < 3L * 24 * 3600_000 }
         for (e in events) log += markSold(ctx, e.itemId, e.platform, "", e.units).also { if (it.isNotBlank()) ActivityLog.add("sale", it) }
 
         DiaWidget.refresh(ctx)
@@ -464,6 +466,67 @@ object SyncEngine {
             return t
         }
         return takeDown(ctx, item, soldOn, where)
+    }
+
+    /**
+     * Takes back a sale that didn't happen (an accepted offer that was never paid, a mis-tap):
+     * puts the stock back, removes it from To ship and your sales, and brings listings back up where it can.
+     */
+    suspend fun undoSale(ctx: Context, id: String): String {
+        val store = Store.get(ctx)
+        val before = store.get(id) ?: return ""
+        if (before.soldCount <= 0 && !before.sold) return "That item has no sale to undo."
+        val entry = Ledger.removeLatest(ctx, id)
+        val units = (entry?.units ?: 1).coerceAtLeast(1)
+        val on = before.soldOn ?: entry?.channel?.let { c -> Platform.values().firstOrNull { it.label == c } }
+        Shipping.removeLatestFor(store, id)
+        store.setLong("undo_${id}_${on?.name}", System.currentTimeMillis())
+        store.setLong("depop_qty_$id", -1)
+        val wasSoldOut = before.sold
+        val back = mutableListOf<String>(); val byHand = mutableListOf<Platform>()
+        var item = store.update(id) {
+            var n = it.copy(
+                sold = false, soldOn = null, soldAt = 0, soldPrice = "",
+                quantity = it.quantity + units, soldCount = (it.soldCount - units).coerceAtLeast(0),
+            )
+            for (p in Platform.values()) {
+                val l = n.listing(p)
+                n = when {
+                    // Where it "sold": the listing is still there once the sale falls through.
+                    l.state == ListingState.SOLD && (p == on || wasSoldOut) -> n.withListing(p, l.copy(state = ListingState.LISTED, message = "Sale undone — check it's still live"))
+                    // Never got removed by hand: it's still up.
+                    wasSoldOut && l.state == ListingState.NEEDS_DELIST -> n.withListing(p, l.copy(state = ListingState.LISTED, message = ""))
+                    else -> n
+                }
+            }
+            n
+        } ?: return ""
+        if (wasSoldOut) {
+            // Bring back what was taken down when it sold out.
+            for (p in Platform.values()) {
+                val l = item.listing(p)
+                if (l.state != ListingState.DELISTED) continue
+                if (p == Platform.WIX && Wix.configured(store) && l.listingId.isNotBlank()) {
+                    val ok = runCatching { withContext(Dispatchers.IO) { Wix.setQuantity(store, l.listingId, item.quantity); Wix.show(store, l.listingId) } }.isSuccess
+                    item = store.update(id) { it.withListing(p, l.copy(state = if (ok) ListingState.LISTED else ListingState.DELISTED, message = if (ok) "" else "Couldn't bring it back — post it again")) } ?: item
+                    if (ok) back += p.label else byHand += p
+                } else {
+                    item = store.update(id) { it.withListing(p, l.copy(state = ListingState.SOLD, message = "Taken down when it sold — relist it")) } ?: item
+                    byHand += p
+                }
+            }
+            if (StripeSync.configured(store)) withContext(Dispatchers.IO) { runCatching { StripeSync.syncItem(store, item) } }
+        } else {
+            val wix = item.listing(Platform.WIX)
+            if (wix.state == ListingState.LISTED && wix.listingId.isNotBlank() && Wix.configured(store))
+                withContext(Dispatchers.IO) { runCatching { Wix.setQuantity(store, wix.listingId, item.quantity) } }
+        }
+        DiaWidget.refresh(ctx)
+        val msg = "Undid the sale of ${item.title.take(40)}" + (on?.let { " on ${it.label}" } ?: "") + ". ${item.quantity} in stock." +
+            (if (back.isNotEmpty()) " Back up on ${back.joinToString()}." else "") +
+            (if (byHand.isNotEmpty()) " Relist it on ${byHand.joinToString { it.label }} (button on the item)." else "")
+        ActivityLog.add("sale", msg)
+        return msg
     }
 
     /** Last one sold: hide it from the POS and take it down everywhere else. */

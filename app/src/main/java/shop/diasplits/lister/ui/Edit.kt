@@ -690,6 +690,30 @@ fun EditScreen(
                     }
                 }
             }
+            // Shipping + taking back a sale that didn't happen.
+            if (saved != null) {
+                val ships by remember { shop.diasplits.lister.Shipping.load(store); shop.diasplits.lister.Shipping.tasks }.collectAsState()
+                val ship = ships.filter { it.itemId == itemId && !it.shipped }.maxByOrNull { it.soldAt }
+                var confirmUndo by remember { mutableStateOf(false) }
+                if (ship != null || item.soldCount > 0 || item.sold) FlowRowButtons {
+                    if (ship != null) {
+                        Button(onClick = { shop.diasplits.lister.Shipping.update(store, ship.soldAt, ship.itemId) { it.copy(shipped = true) }; info = "Marked shipped ✓" }) {
+                            Text("📦 Shipped (${ship.platform})")
+                        }
+                    }
+                    if (item.soldCount > 0 || item.sold) OutlinedButton(onClick = { confirmUndo = true }, enabled = busy == null) { Text("↩ Undo last sale") }
+                }
+                if (confirmUndo) AlertDialog(
+                    onDismissRequest = { confirmUndo = false },
+                    title = { Text("Undo this sale?") },
+                    text = { Text("For a sale that didn't happen, like an offer that was never paid. This puts it back in stock, takes it off To ship and out of your sales, and brings listings back where it can.") },
+                    confirmButton = { TextButton(onClick = {
+                        confirmUndo = false
+                        scope.launch { busy = "Undoing…"; info = SyncEngine.undoSale(ctx, itemId); busy = null }
+                    }) { Text("Undo sale") } },
+                    dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("Keep it") } },
+                )
+            }
             if (saved != null) {
                 CuteTitle("Labels")
                 Text("40 × 30 mm · print with Print Master", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -829,3 +853,11 @@ private fun canPost(item: Item, p: Platform): Boolean {
     return st == ListingState.NONE || st == ListingState.ERROR ||
         (st == ListingState.SOLD && !item.sold && p.isMarketplace && item.quantity > 0)
 }
+
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun FlowRowButtons(content: @Composable () -> Unit) =
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) { content() }

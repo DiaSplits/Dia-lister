@@ -45,6 +45,12 @@ object Ledger {
 
     @Synchronized fun add(ctx: Context, e: LedgerEntry) { load(ctx); _entries.value = _entries.value + e; save() }
 
+    /** Takes back the most recent sale of an item (e.g. an offer that was never paid). */
+    @Synchronized fun removeLatest(ctx: Context, itemId: String): LedgerEntry? {
+        val last = load(ctx).filter { it.itemId == itemId }.maxByOrNull { it.time } ?: return null
+        _entries.value = _entries.value - last; save(); return last
+    }
+
     /** First run: market sales from your shows, plus the last online sale of each sold listing. */
     private fun backfill(ctx: Context) {
         val items = Store.get(ctx).items.value.associateBy { it.id }

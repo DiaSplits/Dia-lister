@@ -96,6 +96,14 @@ object Shipping {
 
     fun open(s: Store) = load(s).filter { !it.shipped }
 
+    fun remove(s: Store, soldAt: Long, itemId: String) = save(s, load(s).filterNot { it.soldAt == soldAt && it.itemId == itemId })
+
+    /** Drops the newest not-yet-shipped package for an item. */
+    fun removeLatestFor(s: Store, itemId: String) {
+        val t = load(s).filter { it.itemId == itemId && !it.shipped }.maxByOrNull { it.soldAt } ?: return
+        remove(s, t.soldAt, t.itemId)
+    }
+
     /** Reminds you about anything due within a day. Called by the hourly check. */
     fun remind(ctx: Context) {
         val s = Store.get(ctx)
