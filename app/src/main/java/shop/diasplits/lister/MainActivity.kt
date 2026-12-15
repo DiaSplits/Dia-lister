@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
         Updater.cleanup(this) // delete the downloaded update file once it's installed
         Offline.watch(this)
         DiaLook.night = Store.get(this).bool(K.NIGHT_MODE, false)
+        runCatching { KnownCosts.apply(this) }
         // After an update, forget AI "used up" marks (older versions could mark them by mistake).
         runCatching {
             val st = Store.get(this)
