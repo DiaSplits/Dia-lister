@@ -122,6 +122,10 @@ fun EditScreen(
     var box by remember { mutableStateOf(base.box) }
     var barcode by remember { mutableStateOf(base.barcode) }
     var restockOpen by remember { mutableStateOf(false) }
+    // Scan the box's barcode (JAN/UPC/EAN) into the barcode field.
+    val boxScanner = rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { r ->
+        r.contents?.filter { it.isDigit() }?.takeIf { it.length >= 8 }?.let { barcode = it.take(14) }
+    }
     val supplyLine = remember(barcode) {
         val ls = shop.diasplits.lister.SupplyStore.get(ctx).lines.value
         ls.firstOrNull { it.itemId == itemId } ?: ls.firstOrNull { barcode.isNotBlank() && it.sku == barcode }
@@ -522,6 +526,15 @@ fun EditScreen(
             OutlinedTextField(
                 value = barcode, onValueChange = { v -> barcode = v.filter { it.isDigit() }.take(14) },
                 label = { Text("Box barcode (optional)") },
+                trailingIcon = {
+                    TextButton(onClick = {
+                        boxScanner.launch(
+                            com.journeyapps.barcodescanner.ScanOptions()
+                                .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.PRODUCT_CODE_TYPES)
+                                .setPrompt("Scan the barcode on the box").setBeepEnabled(true).setOrientationLocked(false),
+                        )
+                    }) { Text("📷 Scan") }
+                },
                 supportingText = { Text("The JAN/UPC number on the box. Restocks and checkout scans find this listing by it.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
