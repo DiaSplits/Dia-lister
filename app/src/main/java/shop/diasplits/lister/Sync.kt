@@ -50,6 +50,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result {
         val ua = Store.get(applicationContext).str(K.USER_AGENT)
         if (ua.isNotBlank()) Http.userAgent = ua
+        // Quiet overnight (midnight–7 AM) to save battery and data. Instant checks still work.
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        if (hour < 7) return Result.success()
         return try {
             SyncEngine.run(applicationContext)
             Result.success()
@@ -60,10 +63,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
     companion object {
         fun schedule(ctx: Context) {
-            val req = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS)
+            val req = PeriodicWorkRequestBuilder<SyncWorker>(2, TimeUnit.HOURS)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
-            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("hourly-sync", ExistingPeriodicWorkPolicy.KEEP, req)
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("hourly-sync", ExistingPeriodicWorkPolicy.UPDATE, req)
         }
     }
 }
@@ -133,6 +136,7 @@ object SyncEngine {
                 store.setLong(K.LAST_WIX_CHECK, now)
             } catch (e: Exception) {
                 log += "Shop check failed: ${e.message}"
+                ActivityLog.add("error", "Website orders check failed: ${e.message}")
             }
         }
 
@@ -142,6 +146,7 @@ object SyncEngine {
         val vintedActive = active.filter { it.listing(Platform.VINTED).state in setOf(ListingState.LISTED, ListingState.POSTING, ListingState.ERROR) }
         if (vintedActive.isNotEmpty() && store.bool(K.connected(Platform.VINTED), false)) {
             val wardrobe = runCatching { Marketplaces.vintedWardrobe(ctx) }.getOrNull()
+            if (wardrobe == null) ActivityLog.add("error", "Couldn't read your Vinted closet (logged out of Vinted in the app?). Checked listing by listing instead.")
             if (wardrobe != null) {
                 vintedDone = true
                 var linked = 0
@@ -167,6 +172,7 @@ object SyncEngine {
         val mercariActive = active.filter { it.listing(Platform.MERCARI).let { l -> l.state == ListingState.LISTED && (l.url.isNotBlank() || l.listingId.isNotBlank()) } }
         if (mercariActive.isNotEmpty() && store.bool(K.connected(Platform.MERCARI), false)) {
             val soldIds = runCatching { Marketplaces.mercariSoldIds(ctx) }.getOrNull()
+            if (soldIds == null) ActivityLog.add("error", "Couldn't read your Mercari sold pages (logged out of Mercari in the app?). Checked listing by listing instead.")
             if (soldIds != null) {
                 mercariDone = true
                 for (item in mercariActive) {
@@ -200,7 +206,7 @@ object SyncEngine {
         for ((item, p, r) in results) {
             if (true) {
                 val l = item.listing(p)
-                if (r == SoldCheck.UNKNOWN) unknown++
+                if (r == SoldCheck.UNKNOWN) { unknown++; ActivityLog.add("check", "Couldn't read ${p.label} listing for ${item.title.take(50)}") }
                 if (p == Platform.DEPOP) {
                     // Depop listings can have a quantity: each drop in Depop's count is a sale there.
                     val key = "depop_qty_" + item.id
@@ -242,10 +248,11 @@ object SyncEngine {
                 if (unmatched > 0) log += "$unmatched in-person payment(s) didn't say which item was sold"
             } catch (e: Exception) {
                 log += "Stripe check failed: ${e.message}"
+                ActivityLog.add("error", "Stripe (in-person sales) check failed: ${e.message}")
             }
         }
 
-        for (e in events) log += markSold(ctx, e.itemId, e.platform, "", e.units)
+        for (e in events) log += markSold(ctx, e.itemId, e.platform, "", e.units).also { if (it.isNotBlank()) ActivityLog.add("sale", it) }
 
         DiaWidget.refresh(ctx)
         suspend fun extras() {
@@ -267,6 +274,7 @@ object SyncEngine {
         } + if (unknown > 0) " · $unknown listing(s) couldn't be read" else ""
         val stamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date())
         val full = (listOf("Last check $stamp: $summary") + log).joinToString("\n")
+        ActivityLog.add("check", "Sale check: $summary" + if (log.isNotEmpty()) " · " + log.joinToString(" · ").take(300) else "")
         store.setStr(K.LAST_SYNC_MSG, full)
         store.setLong(K.LAST_SYNC, now)
         return full
@@ -433,6 +441,7 @@ object SyncEngine {
                 )
             } ?: item
             if (ok) removed += p else manual += p to l
+            ActivityLog.add("delist", if (ok) "Removed ${item.title.take(50)} from ${p.label}" else "Couldn't remove ${item.title.take(50)} from ${p.label} automatically — needs you")
         }
 
         val title = (if (item.soldCount > 1) "Sold out ($where): " else "Sold $where: ") + item.title.take(40)

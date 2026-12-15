@@ -79,6 +79,8 @@ data class Item(
     val cost: String = "",
     /** Box you ship it in, e.g. "10x6x6" (optional; blank = suggest one). */
     val box: String = "",
+    /** The product's own barcode (JAN/UPC on the box), so restocks find this listing. */
+    val barcode: String = "",
 ) {
     fun listing(p: Platform): PlatformListing = platforms[p] ?: PlatformListing()
 
@@ -117,6 +119,7 @@ data class Item(
         o.put("tagName", tagName)
         o.put("cost", cost)
         o.put("box", box)
+        o.put("barcode", barcode)
         return o
     }
 
@@ -157,6 +160,7 @@ data class Item(
                 tagName = o.optString("tagName"),
                 cost = o.optString("cost"),
                 box = o.optString("box"),
+                barcode = o.optString("barcode"),
             )
         }
     }

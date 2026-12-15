@@ -156,7 +156,7 @@ fun CheckoutScreen(store: Store, onBack: () -> Unit) {
 
     val scanner = rememberLauncherForActivityResult(ScanContract()) { r -> r.contents?.let { addItem(it) } }
     fun scan() = scanner.launch(
-        ScanOptions().setDesiredBarcodeFormats(ScanOptions.CODE_128, ScanOptions.QR_CODE)
+        ScanOptions().setDesiredBarcodeFormats(ScanOptions.CODE_128, ScanOptions.QR_CODE, ScanOptions.EAN_13, ScanOptions.UPC_A, ScanOptions.EAN_8)
             .setPrompt("Scan a tag").setBeepEnabled(true).setOrientationLocked(false),
     )
 

@@ -28,6 +28,7 @@ class SaleListener : NotificationListenerService() {
         val now = System.currentTimeMillis()
         if (now - last < 45_000) return
         last = now
+        ActivityLog.add("check", "${sbn.packageName.substringAfterLast('.')} app said something sold — checking now")
         scope.launch {
             delay(20_000) // give the marketplace a moment to mark the listing sold
             runCatching { SyncEngine.run(applicationContext) }

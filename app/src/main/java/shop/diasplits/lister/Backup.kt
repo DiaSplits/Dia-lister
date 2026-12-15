@@ -93,7 +93,7 @@ object Backup {
         if (full || zips.isEmpty()) sentFile(ctx).writeText(sent.joinToString("\n"))
         s.setLong(K.BACKUP_LAST, System.currentTimeMillis())
         out.deleteRecursively()
-        return "Backed up ${items.size} listings" + if (zips.isEmpty()) "." else " and ${todo.size} photos."
+        return ("Backed up ${items.size} listings" + if (zips.isEmpty()) "." else " and ${todo.size} photos.").also { ActivityLog.add("backup", it) }
     }
 
     private fun settingsJson(ctx: Context): JSONObject {

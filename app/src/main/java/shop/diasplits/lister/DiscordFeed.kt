@@ -99,7 +99,7 @@ object DiscordFeed {
                     Still in stock:
                     ${stockLines(items)}
                 """.trimIndent()
-                val ai = Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 400).trim()
+                val ai = Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 400, lite = true).trim()
                 if (ai.isNotBlank()) text.append("\n**What's moving**\n").append(ai).append("\n")
             }
         }
@@ -167,7 +167,7 @@ object DiscordFeed {
                 Past shows:
                 ${past.joinToString("\n").ifBlank { "none" }}
             """.trimIndent()
-            val ai = Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 600).trim()
+            val ai = Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 600, lite = true).trim()
             if (ai.isNotBlank()) t.append("\n🧠 **Plan for next time**\n").append(ai).append("\n")
         }
         return t.toString().trim()
@@ -202,7 +202,7 @@ object DiscordFeed {
 
                 ${items.take(150).joinToString("\n") { "- ${it.tagName.ifBlank { it.title.take(60) }} ×${it.quantity}" }}
             """.trimIndent()
-            Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 1500).trim()
+            Gemini.generate(s, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 1500, lite = true).trim()
         }.getOrNull()
         t.append(grouped ?: items.sortedBy { it.tagName.ifBlank { it.title } }.joinToString("\n") { "• ${it.tagName.ifBlank { it.title.take(60) }} ×${it.quantity}" })
         if (last != null && lastSoldOut.isNotEmpty()) {

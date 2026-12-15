@@ -120,6 +120,12 @@ fun EditScreen(
     var tagName by remember { mutableStateOf(base.tagName) }
     var cost by remember { mutableStateOf(base.cost) }
     var box by remember { mutableStateOf(base.box) }
+    var barcode by remember { mutableStateOf(base.barcode) }
+    var restockOpen by remember { mutableStateOf(false) }
+    val supplyLine = remember(barcode) {
+        val ls = shop.diasplits.lister.SupplyStore.get(ctx).lines.value
+        ls.firstOrNull { it.itemId == itemId } ?: ls.firstOrNull { barcode.isNotBlank() && it.sku == barcode }
+    }
     var condition by remember { mutableStateOf(base.condition) }
     var brand by remember { mutableStateOf(base.brand) }
     var category by remember { mutableStateOf(base.category) }
@@ -157,7 +163,7 @@ fun EditScreen(
             photos = photos, title = title.trim(), description = desc.trim(), price = price.trim(),
             condition = condition, brand = brand.trim(), category = category, searchQuery = query.trim(),
             aiTitle = aiTitle, aiDescription = aiDesc, quantity = q, tagName = tagName.trim(),
-            cost = cost.trim(), box = box,
+            cost = cost.trim(), box = box, barcode = barcode.filter { it.isDigit() },
         )
     }
 
@@ -252,7 +258,13 @@ fun EditScreen(
         scope.launch {
             busy = "Working out what this is…"; error = null
             try {
-                val s = withContext(Dispatchers.IO) { Gemini.suggest(store, photos, hint) }
+                // Give the AI your cost and the suggested retail price so its price makes sense.
+                val money = listOfNotNull(
+                    cost.toDoubleOrNull()?.let { "I paid $%.2f each".format(it) },
+                    supplyLine?.srpCents?.takeIf { it > 0 }?.let { "the maker's suggested retail price is $%.2f".format(it / 100.0) },
+                ).joinToString("; ")
+                val fullHint = listOf(hint, if (money.isNotBlank()) "Pricing info: $money. Suggest a price that sells but stays profitable." else "").filter { it.isNotBlank() }.joinToString("\n")
+                val s = withContext(Dispatchers.IO) { Gemini.suggest(store, photos, fullHint) }
                 title = s.title; desc = s.description
                 aiTitle = s.title; aiDesc = s.description
                 if (s.brand.isNotBlank()) brand = s.brand
@@ -446,6 +458,22 @@ fun EditScreen(
                 )
                 OutlinedButton(onClick = { runPricing(query) }, enabled = busy == null) { Text("Check prices") }
             }
+            // Margin at a glance: what you paid, the maker's suggested price, and profit at your price.
+            run {
+                val p = price.toDoubleOrNull(); val c = cost.toDoubleOrNull()
+                val srp = supplyLine?.srpCents?.takeIf { it > 0 }?.let { it / 100.0 }
+                if (c != null || srp != null) Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        listOfNotNull(
+                            c?.let { "Paid $%.2f".format(it) },
+                            srp?.let { "Suggested retail $%.2f".format(it) },
+                            if (p != null && c != null) "Profit $%.2f (%d%%)".format(p - c, if (p > 0) ((p - c) / p * 100).toInt() else 0) else null,
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = qty,
@@ -459,6 +487,7 @@ fun EditScreen(
                 if (item.soldCount > 0) {
                     Text("${item.soldCount} sold so far", style = MaterialTheme.typography.bodyMedium)
                 }
+                if (saved != null) TextButton(onClick = { restockOpen = true }) { Text("+ Restock") }
             }
             // What you paid (optional) — used for real profit in show reports.
             OutlinedTextField(
@@ -469,6 +498,13 @@ fun EditScreen(
                     Text(if (p != null && c != null) "Profit if it sells at this price: $${"%.2f".format(p - c)}" else "Leave blank if you're not sure.")
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = barcode, onValueChange = { v -> barcode = v.filter { it.isDigit() }.take(14) },
+                label = { Text("Box barcode (optional)") },
+                supportingText = { Text("The JAN/UPC number on the box. Restocks and checkout scans find this listing by it.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
             // Shipping box
@@ -708,6 +744,39 @@ fun EditScreen(
         )
     }
 
+    if (restockOpen) {
+        var units by remember { mutableStateOf("") }
+        var each by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { restockOpen = false },
+            title = { Text("Restock") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Adds to what you have, puts it back on your website and in the card reader's list, and tells you where to relist.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(units, { v -> units = v.filter { it.isDigit() }.take(4) }, label = { Text("How many came in?") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(each, { v -> each = v.filter { it.isDigit() || it == '.' }.take(8) }, label = { Text("Cost each $ (optional)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val n = units.toIntOrNull() ?: 0
+                    restockOpen = false
+                    if (n > 0) {
+                        save()
+                        scope.launch {
+                            busy = "Restocking…"
+                            info = shop.diasplits.lister.Restock.add(ctx, itemId, n, each.toDoubleOrNull()?.let { Math.round(it * 100) })
+                            store.get(itemId)?.let { qty = it.quantity.toString(); cost = it.cost }
+                            busy = null
+                        }
+                    }
+                }) { Text("Add") }
+            },
+            dismissButton = { TextButton(onClick = { restockOpen = false }) { Text("Cancel") } },
+        )
+    }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },

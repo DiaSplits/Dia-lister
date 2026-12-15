@@ -27,7 +27,11 @@ object Barcodes {
 
     fun find(items: List<Item>, scanned: String): Item? {
         val c = scanned.trim().uppercase()
+        val digits = c.filter { it.isDigit() }
         return items.firstOrNull { code(it) == c } ?: items.firstOrNull { code(it).removePrefix("DL-") == c }
+            // The box's own barcode works too (newest listing first if there are several).
+            ?: if (digits.length >= 8) items.filter { it.barcode.isNotBlank() && it.barcode.trimStart('0') == digits.trimStart('0') }
+                .sortedWith(compareBy<Item> { it.sold }.thenByDescending { it.createdAt }).firstOrNull() else null
     }
 
     /** Label size: 40 × 30 mm at 203 dpi (Phomemo M110). One size for every label, so there's no swapping rolls. */

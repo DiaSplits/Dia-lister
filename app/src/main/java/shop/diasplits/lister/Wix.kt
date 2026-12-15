@@ -118,6 +118,16 @@ object Wix {
         }
     }
 
+    /** Shows a product again (after a restock). */
+    fun show(s: Store, pid: String) {
+        try {
+            send(req(s, "/stores/v1/products/$pid"), "PATCH", JSONObject().put("product", JSONObject().put("visible", true)))
+        } catch (e: Exception) {
+            val rev = getV3(s, pid).optString("revision")
+            send(req(s, "/stores/v3/products/$pid"), "PATCH", JSONObject().put("product", JSONObject().put("revision", rev).put("visible", true)))
+        }
+    }
+
     /** Hides the product and sets stock to 0. */
     fun delist(s: Store, pid: String) {
         runCatching { setQuantity(s, pid, 0) }

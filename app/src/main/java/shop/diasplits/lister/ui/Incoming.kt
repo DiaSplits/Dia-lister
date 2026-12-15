@@ -109,6 +109,17 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
 
     fun makeListing(l: SupplyLine) {
         val unit = if (l.landedCents > 0) l.landedCents else l.unitCents
+        // Already listed (same box barcode)? Add these to that listing instead of making a new one.
+        val existing = store.items.value.filter { it.barcode.isNotBlank() && it.barcode == l.sku }.maxByOrNull { it.createdAt }
+        if (existing != null) {
+            scope.launch {
+                val units = (if (l.arrivedQty > 0) l.arrivedQty else l.qty).coerceAtLeast(1)
+                msg = shop.diasplits.lister.Restock.add(ctx, existing.id, units, unit)
+                ss.update(l.key) { it.copy(itemId = existing.id) }
+                onOpenItem(existing.id)
+            }
+            return
+        }
         val item = Item(
             title = l.name.removeSuffix(" Pre Order").trim(),
             price = if (l.srpCents > 0) "%.2f".format(l.srpCents / 100.0) else "",
@@ -116,6 +127,7 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
             quantity = (if (l.arrivedQty > 0) l.arrivedQty else l.qty).coerceAtLeast(1),
             cost = "%.2f".format(unit / 100.0),
             searchQuery = l.name.removeSuffix(" Pre Order").take(80),
+            barcode = l.sku,
         )
         store.upsert(item)
         ss.update(l.key) { it.copy(itemId = item.id) }

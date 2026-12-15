@@ -58,7 +58,7 @@ import shop.diasplits.lister.SyncEngine
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit, onUnityLogin: () -> Unit = {}) {
+fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit, onUnityLogin: () -> Unit = {}, onLog: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var gemini by remember { mutableStateOf(store.str(K.GEMINI_KEY)) }
@@ -457,7 +457,8 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             }
 
             Section("Sale checks")
-            Text("The app checks for sales about once an hour.", style = MaterialTheme.typography.bodySmall)
+            Text("The app checks for sales every 2 hours (not overnight), and right away when you tap refresh or a marketplace app says something sold.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onLog, modifier = Modifier.fillMaxWidth()) { Text("📋 Activity log (what the app did)") }
             val listening = remember { shop.diasplits.lister.SaleListener.enabled(ctx) }
             Text(
                 if (listening) "✓ Instant checks are on: when the Mercari, Depop or Vinted app says something sold, DiaLister checks right away."

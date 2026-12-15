@@ -91,11 +91,15 @@ object Gemini {
     }
 
     /** Blocking. */
-    fun generate(store: Store, parts: JSONArray, json: Boolean, maxTokens: Int = 2048, search: Boolean = false): String {
+    /**
+     * [lite]: a small job (tag names, recaps, receipts, style notes) — use the Lite models first, which allow
+     * 500 requests a day, and keep the main model's small daily allowance for listing suggestions.
+     */
+    fun generate(store: Store, parts: JSONArray, json: Boolean, maxTokens: Int = 2048, search: Boolean = false, lite: Boolean = false): String {
         val key = store.str(K.GEMINI_KEY).trim()
         if (key.isBlank()) throw ApiException("Add your Gemini API key in Settings first.")
         // Web searches use the backup (Lite) models first: they have far bigger daily allowances.
-        val chain = modelChain(store).let { c -> if (search && c.size > 1) c.drop(1) + c.first() else c }
+        val chain = modelChain(store).let { c -> if ((search || lite) && c.size > 1) c.drop(1) + c.first() else c }
         val skip = mutableSetOf<String>() // models skipped for this request only
         fun available(m: String) = m.lowercase() !in usedUp(store) && m.lowercase() !in skip
         var model = chain.firstOrNull { available(it) } ?: chain.first()
@@ -137,7 +141,7 @@ object Gemini {
                 // Took too long or the connection dropped: try the next model in the list for this request.
                 val i = chain.indexOfFirst { it.equals(model, true) }
                 val next = chain.drop(i + 1).firstOrNull { available(it) }
-                if (next != null) { Log.w("DiaLister", "Gemini $model: ${e.message}; trying $next"); model = next; applyThinking(); req = build(); attempt = 0; continue }
+                if (next != null) { Log.w("DiaLister", "Gemini $model: ${e.message}; trying $next"); ActivityLog.add("ai", "$model was too slow; used $next"); model = next; applyThinking(); req = build(); attempt = 0; continue }
                 throw ApiException(
                     if (e is java.net.SocketTimeoutException) "Gemini took too long to answer. Check your connection and try again."
                     else "Couldn't reach Gemini: ${e.message}",
@@ -157,6 +161,7 @@ object Gemini {
             // skip it for today and try the next one in the list.
             if (code in listOf(400, 403, 404) && (search || !model.equals(chain.first(), true))) {
                 Log.w("DiaLister", "Gemini $model refused ($code): ${text.take(300)}")
+                ActivityLog.add("ai", "$model refused the request ($code): ${errorMessage(text).take(150)}")
                 lastRefusal = "$model: " + errorMessage(text)
                 // A web search a model can't do shouldn't block that model for everything else.
                 if (search) skip += model.lowercase() else markUsedUp(store, model)
@@ -221,7 +226,7 @@ object Gemini {
         val parts = JSONArray()
             .put(JSONObject().put("text", prompt))
             .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", b64)))
-        val o = JSONObject(extractJson(generate(store, parts, true, maxTokens = 400)))
+        val o = JSONObject(extractJson(generate(store, parts, true, maxTokens = 400, lite = true)))
         val amt = o.opt("amount_usd").let { (it as? Number)?.toDouble() ?: it?.toString()?.replace("$", "")?.replace(",", "")?.toDoubleOrNull() }
         val cat = o.optString("category").let { c -> Expense.CATEGORIES.firstOrNull { it.equals(c, true) } ?: "Other" }
         val date = o.optString("date").takeIf { it.matches(Regex("""\d{4}-\d{2}-\d{2}""")) }?.let {
@@ -246,7 +251,7 @@ object Gemini {
             Items:
             $list
         """.trimIndent()
-        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 60 * items.size + 200)
+        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 60 * items.size + 200, lite = true)
         val arr = JSONObject(extractJson(raw)).optJSONArray("names") ?: return emptyMap()
         val out = mutableMapOf<String, String>()
         for (k in 0 until arr.length()) {
@@ -268,7 +273,7 @@ object Gemini {
             Listing title: $title
             Description: ${description.take(600)}
         """.trimIndent()
-        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 60)
+        val raw = generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = false, maxTokens = 60, lite = true)
         return raw.lines().firstOrNull { it.isNotBlank() }.orEmpty().trim().trim('"', '\'', '*').take(32)
     }
 
@@ -366,7 +371,7 @@ object Gemini {
             if (e.title.isNotBlank()) sb.append("Title: ").append(e.title).append("\n")
             sb.append(e.final.take(900)).append("\n\n")
         }
-        return generate(store, JSONArray().put(JSONObject().put("text", sb.toString())), false, maxTokens = 700).trim()
+        return generate(store, JSONArray().put(JSONObject().put("text", sb.toString())), false, maxTokens = 700, lite = true).trim()
     }
 }
 

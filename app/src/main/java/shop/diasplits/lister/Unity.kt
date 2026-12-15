@@ -129,7 +129,7 @@ object Unity {
             if (found > 0) append(" Found release months for $found product(s).")
             if (missing > 0) append(" $missing item(s) still need a month.")
             if (web.isNotBlank()) append(web)
-        }
+        }.also { ActivityLog.add("unity", "UNiTY sync: $it") }
     }
 
     /** Looks up each product we haven't checked yet. */

@@ -139,7 +139,7 @@ object Discord {
         val s = Store.get(ctx)
         if (!configured(s)) return
         Thread {
-            try { block(s) } catch (e: Exception) { Log.w("DiaLister", "Discord $what failed: ${e.message}") }
+            try { block(s) } catch (e: Exception) { Log.w("DiaLister", "Discord $what failed: ${e.message}"); ActivityLog.add("error", "Discord $what failed: ${e.message}") }
         }.start()
     }
 }

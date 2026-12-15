@@ -68,6 +68,7 @@ object K {
 }
 
 class Store private constructor(ctx: Context) {
+    init { ActivityLog.init(ctx) }
     private val dir = ctx.filesDir
     private val itemsFile = File(dir, "items.json")
     private val styleFile = File(dir, "style.json")
