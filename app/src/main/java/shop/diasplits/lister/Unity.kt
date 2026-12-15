@@ -117,12 +117,17 @@ object Unity {
         val found = lookUpProducts(ctx, progress)
         val shared = SupplyStore.shareMonths(ss.lines.value)
         ss.updateAll { l -> shared.firstOrNull { it.key == l.key } ?: l }
+        var web = ""
+        if (ss.lines.value.any { it.status != "arrived" && it.month.isBlank() } && Gemini.configured(Store.get(ctx))) {
+            web = " " + kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { webMonths(ctx, force = false, progress = progress) }
+        }
         val missing = ss.lines.value.count { it.status != "arrived" && it.month.isBlank() }
         Store.get(ctx).setLong(K.UNITY_LAST_SYNC, System.currentTimeMillis())
         return buildString {
             append(if (todo.isEmpty()) "No new orders." else "Imported ${todo.size} order(s), $newLines item line(s).")
             if (found > 0) append(" Found release months for $found product(s).")
             if (missing > 0) append(" $missing item(s) still need a month.")
+            if (web.isNotBlank()) append(web)
         }
     }
 
@@ -171,6 +176,82 @@ object Unity {
             if (isIt(p)) return p
         }
         return null
+    }
+
+    // ---------------- release months from the web ----------------
+
+    private fun addMonths(m: String, n: Int): String = runCatching {
+        val f = SimpleDateFormat("yyyy-MM", Locale.US)
+        val c = java.util.Calendar.getInstance().apply { time = f.parse(m)!!; add(java.util.Calendar.MONTH, n) }
+        f.format(c.time)
+    }.getOrDefault(m)
+
+    private fun monthsBetween(a: String, b: String): Int? = runCatching {
+        val (ya, ma) = a.split("-").map { it.toInt() }; val (yb, mb) = b.split("-").map { it.toInt() }
+        (yb - ya) * 12 + (mb - ma)
+    }.getOrNull()
+
+    /** How long UNiTY usually takes after the Japan release, from your own items that show both (default 2 months). */
+    fun usualGap(lines: List<SupplyLine>): Int {
+        val gaps = lines.filter { it.dateNote.isBlank() && it.release.isNotBlank() && it.arrival.isNotBlank() }
+            .mapNotNull { monthsBetween(it.release, it.arrival) }.filter { it in 0..8 }.sorted()
+        return if (gaps.isEmpty()) 2 else gaps[gaps.size / 2]
+    }
+
+    /**
+     * Asks Gemini (with Google Search) for the Japan release month of items that still need one,
+     * then adds UNiTY's usual delay to estimate US arrival. One request covers several release groups.
+     */
+    fun webMonths(ctx: Context, force: Boolean = true, progress: (String) -> Unit = {}): String {
+        val store = Store.get(ctx)
+        if (!Gemini.configured(store)) return "Add your Gemini key in Settings to look months up online."
+        val ss = SupplyStore.get(ctx)
+        // Automatic runs skip items already searched once, to save your Gemini allowance.
+        val tried = store.str("unity_web_tried").split(",").filter { it.isNotBlank() }.toMutableSet()
+        val need = ss.lines.value.filter { it.status != "arrived" && it.month.isBlank() && (force || it.key !in tried) }
+        if (need.isEmpty()) return "Every item already has a month."
+        val groups = mutableListOf<MutableList<SupplyLine>>()
+        need.forEach { l -> groups.firstOrNull { g -> SupplyStore.sameRelease(g[0], l) }?.add(l) ?: groups.add(mutableListOf(l)) }
+        val gap = usualGap(ss.lines.value)
+        var found = 0
+        groups.chunked(6).forEachIndexed { ci, chunk ->
+            progress("Searching online for release months (${ci * 6 + 1}–${ci * 6 + chunk.size} of ${groups.size})…")
+            val list = chunk.mapIndexed { i, g ->
+                val l = g.first()
+                "$i. ${l.name.removeSuffix(" Pre Order")} | JAN/barcode ${l.sku}" +
+                    (if (l.manufacturer.isNotBlank()) " | ${l.manufacturer}" else "") +
+                    (if (g.size > 1) " | same release as: " + g.drop(1).take(3).joinToString("; ") { it.name.removeSuffix(" Pre Order") } else "")
+            }.joinToString("\n")
+            val prompt = """
+                Find the official JAPAN release month for each of these anime figures / goods (prize figures, plush, blind boxes).
+                Search by the JAN barcode and the product name. Prefer the maker's site, AmiAmi, Hobby Search, HLJ, Good Smile, Taito/SEGA/Furyu/Bandai prize schedules.
+                Only give a month you actually found for THIS product (not a different version). If not found, use "".
+                Reply with ONLY a JSON array, no other text:
+                [{"i":0,"month":"YYYY-MM","source":"site name"}]
+
+                $list
+            """.trimIndent()
+            val out = runCatching {
+                Gemini.generate(store, JSONArray().put(JSONObject().put("text", prompt)), json = true, maxTokens = 1200, search = true)
+            }.getOrElse { return if (found > 0) "Found $found month(s) online, then stopped: ${it.message}" else "Online lookup failed: ${it.message}" }
+            chunk.flatten().forEach { tried += it.key }
+            store.setStr("unity_web_tried", tried.toList().takeLast(800).joinToString(","))
+            val arr = runCatching { JSONArray(out.substring(out.indexOf('['), out.lastIndexOf(']') + 1)) }.getOrNull() ?: return@forEachIndexed
+            for (k in 0 until arr.length()) {
+                val r = arr.optJSONObject(k) ?: continue
+                val g = chunk.getOrNull(r.optInt("i", -1)) ?: continue
+                val rel = Regex("^(20\\d\\d)-(\\d{1,2})").find(r.optString("month").trim())?.let { "%s-%02d".format(it.groupValues[1], it.groupValues[2].toInt()) } ?: continue
+                val src = r.optString("source").take(30)
+                val keys = g.map { it.key }.toSet()
+                ss.updateAll { l ->
+                    if (l.key !in keys || l.month.isNotBlank()) l
+                    else l.copy(release = rel, arrival = addMonths(rel, gap), dateNote = "Web: Japan ${SupplyStore.monthLabel(rel)}${if (src.isNotBlank()) " ($src)" else ""}, +$gap mo for US")
+                }
+                found++
+            }
+        }
+        val left = ss.lines.value.count { it.status != "arrived" && it.month.isBlank() }
+        return "Found $found release month(s) online." + if (left > 0) " $left item(s) still need one." else ""
     }
 
     // ---------------- shipment invoices ----------------

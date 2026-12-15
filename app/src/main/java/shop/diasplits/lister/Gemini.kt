@@ -73,7 +73,7 @@ object Gemini {
     }
 
     /** Blocking. */
-    fun generate(store: Store, parts: JSONArray, json: Boolean, maxTokens: Int = 2048): String {
+    fun generate(store: Store, parts: JSONArray, json: Boolean, maxTokens: Int = 2048, search: Boolean = false): String {
         val key = store.str(K.GEMINI_KEY).trim()
         if (key.isBlank()) throw ApiException("Add your Gemini API key in Settings first.")
         var model = currentModel(store)
@@ -85,7 +85,9 @@ object Gemini {
         // Keep each request quick and lean: cap the answer length and keep "thinking" low.
         // (Thinking tokens count toward the cap, so leave some room.)
         val gen = JSONObject().put("maxOutputTokens", maxTokens + 1024)
-        if (json) gen.put("responseMimeType", "application/json")
+        // Google Search grounding can't be combined with a forced JSON reply, so ask for JSON in the prompt instead.
+        if (json && !search) gen.put("responseMimeType", "application/json")
+        if (search) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
         // Models that rejected our thinking setting before (remembered per model).
         fun refusesThinkingSetting(m: String) = store.str(K.GEMINI_THINK_REFUSERS).split(",").any { it.trim().equals(m, true) }
         fun applyThinking() {

@@ -185,6 +185,16 @@ fun IncomingScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit, onOpen
                 item {
                     Text("Needs a month (${needGroups.size})", style = MaterialTheme.typography.titleMedium)
                     Text("UNiTY's page for these is gone. Set the month once per group; items from the same release are grouped together.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        onClick = {
+                            busy = "Searching online…"; msg = null
+                            scope.launch {
+                                msg = withContext(Dispatchers.IO) { Unity.webMonths(ctx) { p -> busy = p } }
+                                busy = null
+                            }
+                        },
+                        enabled = busy == null, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    ) { Text("✨ Find release months online") }
                 }
                 items(needGroups, key = { it.first().key + "-g" }) { g ->
                     Surface(color = Color(0xFFFFF0B3), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
