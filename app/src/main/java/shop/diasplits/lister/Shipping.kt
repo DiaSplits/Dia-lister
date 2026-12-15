@@ -97,6 +97,15 @@ object Shipping {
         save(s, load(s) + t)
     }
 
+    /** A sale of something that isn't a listing in the app (found in a sale email). */
+    fun addExternal(s: Store, id: String, name: String, platform: String, buyer: String, place: String, labelUrl: String) {
+        val now = System.currentTimeMillis()
+        save(s, load(s) + ShipTask(
+            itemId = id, name = name, platform = platform, soldAt = now, shipBy = now + SHIP_WITHIN,
+            box = boxes(s).firstOrNull().orEmpty(), buyer = buyer, place = place, labelUrl = labelUrl,
+        ))
+    }
+
     fun update(s: Store, soldAt: Long, itemId: String, f: (ShipTask) -> ShipTask) =
         save(s, load(s).map { if (it.soldAt == soldAt && it.itemId == itemId) f(it) else it })
 

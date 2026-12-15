@@ -129,9 +129,9 @@ fun InventoryScreen(
             val upd = async(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) }.getOrNull() }
             lastMsg = try { SyncEngine.run(ctx, quick = true) } catch (e: Exception) { "Check failed: ${e.message}" }
             // Buyer names and shipping labels for anything waiting to ship (from your sale emails).
-            if (shop.diasplits.lister.InvoiceMail.configured(store) && shop.diasplits.lister.Shipping.open(store).isNotEmpty()) {
+            if (shop.diasplits.lister.InvoiceMail.configured(store)) {
                 val got = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.InvoiceMail.matchSaleEmails(ctx) } }
-                got.onSuccess { n -> if (n > 0) lastMsg += " · Found labels for $n to ship." }
+                got.onSuccess { n -> if (n > 0) lastMsg += " · Updated $n to ship from your sale emails." }
                     .onFailure { lastMsg += " · Labels: ${it.message}" }
                 store.setLong("sale_mail_last", System.currentTimeMillis())
             }
@@ -335,13 +335,13 @@ fun InventoryScreen(
                                     if (photo != null) {
                                         AsyncImage(
                                             model = java.io.File(photo), contentDescription = null, contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).clickable { onOpen(t.itemId) },
+                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = store.get(t.itemId) != null) { onOpen(t.itemId) },
                                         )
                                         Spacer(Modifier.width(10.dp))
                                     }
-                                    Column(Modifier.weight(1f).clickable { onOpen(t.itemId) }) {
+                                    Column(Modifier.weight(1f).clickable(enabled = store.get(t.itemId) != null) { onOpen(t.itemId) }) {
                                         Text(
-                                            (if (t.units > 1) "${t.units}× " else "") + t.name,
+                                            (if (t.units > 1) "${t.units}× " else "") + t.name + if (t.itemId.startsWith("ext-")) " (not in app)" else "",
                                             style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                                             maxLines = 3, overflow = TextOverflow.Ellipsis,
                                         )

@@ -93,8 +93,9 @@ object InvoiceMail {
         val s = Store.get(ctx)
         if (!configured(s)) return
         val recent = System.currentTimeMillis() - 4L * 86_400_000
-        if (System.currentTimeMillis() - s.long("sale_mail_last", 0) > 40L * 60_000 &&
-            Shipping.open(s).any { it.soldAt > recent && (it.buyer.isBlank() || it.labelUrl.isBlank()) && it.platform != "In person" }) {
+        val since = System.currentTimeMillis() - s.long("sale_mail_last", 0)
+        val needs = Shipping.open(s).any { it.soldAt > recent && (it.buyer.isBlank() || it.labelUrl.isBlank()) && it.platform != "In person" }
+        if ((needs && since > 40L * 60_000) || since > 3L * 3600_000) {
             s.setLong("sale_mail_last", System.currentTimeMillis())
             runCatching { matchSaleEmails(ctx) }.onFailure { ActivityLog.add("error", "Sale emails: ${it.message}") }
         }
@@ -206,14 +207,51 @@ object InvoiceMail {
         }
     }
 
+    private fun norm(x: String) = x.lowercase().replace(Regex("[^a-z0-9]"), "")
+    private fun sameTitle(a0: String, b0: String): Boolean {
+        val a = norm(a0).take(24); val b = norm(b0)
+        return a.length >= 6 && (b.contains(a) || a.contains(b.take(24)))
+    }
+
+    /**
+     * A sale email for something that isn't a listing in the app (posted straight on the marketplace):
+     * adds it to To ship with the buyer and label, so nothing gets missed.
+     */
+    private fun addUnknown(ctx: Context, mails: List<SaleMail>): Int {
+        val s = Store.get(ctx)
+        val all = Shipping.load(s)
+        var n = 0
+        for (m in mails.distinctBy { it.platform + norm(it.title) + it.buyer }) {
+            if (m.title.isBlank()) continue
+            val id = "ext-" + (m.platform + (m.listingId.ifBlank { norm(m.title) }) + m.buyer).hashCode().toUInt().toString(16)
+            if (all.any { it.itemId == id }) continue
+            // Already a To ship entry for it (shipped or not)?
+            if (all.any { it.platform == m.platform && (it.buyer.isNotBlank() && it.buyer == m.buyer.take(60) || sameTitle(m.title, s.get(it.itemId)?.title ?: it.name)) }) continue
+            // In the app: the sale check handles it (and takes it down elsewhere).
+            val inApp = s.items.value.any { item ->
+                (m.listingId.isNotBlank() && item.listing(Platform.MERCARI).listingId.let { it.isNotBlank() && m.listingId.contains(it.removePrefix("m")) }) ||
+                    sameTitle(m.title, item.title)
+            }
+            if (inApp) continue
+            val p = Platform.values().firstOrNull { it.label == m.platform }
+            Shipping.addExternal(s, id, m.title.take(80), m.platform, m.buyer.take(60), m.place.take(60), m.labelUrl)
+            m.labelPdf?.let { pdf -> Shipping.open(s).firstOrNull { it.itemId == id }?.let { t -> Labels.save(ctx, t, pdf) } }
+            ActivityLog.add("sale", "Sold on ${p?.label ?: m.platform} (not in the app): ${m.title.take(60)} — added to To ship")
+            n++
+        }
+        if (n > 0) Notifier.notify(ctx, "ext-sale".hashCode(), "📦 $n sale(s) added to To ship", "From your sale emails — these weren't listings in the app.", null, null)
+        return n
+    }
+
     /** Reads recent sale emails (Mercari/Depop here, Vinted from your other Gmail) and puts the buyer's name and town on the matching To ship item. */
     fun matchSaleEmails(ctx: Context): Int {
         val s = Store.get(ctx)
         val waiting = Shipping.open(s).filter { it.buyer.isBlank() || (it.labelUrl.isBlank() && !Labels.fileFor(ctx, it).exists()) }
-        if (waiting.isEmpty()) return 0
-        val since = java.util.Date(waiting.minOf { it.soldAt } - 2L * 86_400_000)
+        // Also look back a few days for sales of things that aren't in the app at all.
+        val lookBack = System.currentTimeMillis() - 5L * 86_400_000
+        val since = java.util.Date(minOf(lookBack, (waiting.minOfOrNull { it.soldAt } ?: lookBack) - 2L * 86_400_000))
         val mails = mutableListOf<SaleMail>()
-        if (s.str(K_PASSWORD).isNotBlank() && waiting.any { it.platform == "Mercari" || it.platform == "Depop" }) {
+        if (s.str(K_PASSWORD).isNotBlank()) {
             val store = connect(s)
             try {
                 val folder = openAll(store)
@@ -224,7 +262,8 @@ object InvoiceMail {
                 folder.close(false)
             } finally { runCatching { store.close() } }
         }
-        if (waiting.any { it.platform == "Vinted" }) mails += runCatching { vintedSales(ctx, since) }
+        if (configured2(s) && (waiting.any { it.platform == "Vinted" } || System.currentTimeMillis() - s.long("vinted_mail_last", 0) > 3L * 3600_000)) mails += runCatching {
+            s.setLong("vinted_mail_last", System.currentTimeMillis()); vintedSales(ctx, since) }
             .onFailure { ActivityLog.add("error", "Vinted emails: ${it.message}") }.getOrDefault(emptyList())
         var n = 0
         run {
@@ -247,6 +286,7 @@ object InvoiceMail {
                 n++
             }
         }
+        n += addUnknown(ctx, mails)
         if (n > 0) ActivityLog.add("info", "Matched $n sale email(s) to To ship (buyer name and town for your labels)")
         return n
     }
