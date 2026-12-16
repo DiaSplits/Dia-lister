@@ -42,6 +42,12 @@ class SaleListener : NotificationListenerService() {
         scope.launch {
             delay(20_000) // give the marketplace a moment to mark the listing sold
             runCatching { SyncEngine.run(applicationContext) }
+            // The sale email (buyer, label, proof it's paid) usually lands within a minute or two: read it too.
+            for (wait in listOf(30_000L, 120_000L)) {
+                delay(wait)
+                val n = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { InvoiceMail.matchSaleEmails(applicationContext) } }.getOrDefault(0)
+                if (n > 0) break
+            }
         }
     }
 

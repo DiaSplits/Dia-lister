@@ -129,7 +129,7 @@ object InvoiceMail {
     }
 
     data class SaleMail(val platform: String, val listingId: String, val title: String, val buyer: String, val place: String,
-                        val labelUrl: String = "", val labelPdf: ByteArray? = null)
+                        val labelUrl: String = "", val labelPdf: ByteArray? = null, val time: Long = 0)
 
     private fun link(raw: String, label: String): String =
         Regex(Regex.escape(label) + "\\s*\\(\\s*(https?://[^\\s)]+)", RegexOption.IGNORE_CASE).find(raw)?.groupValues?.get(1)
@@ -305,10 +305,23 @@ object InvoiceMail {
             if (s.long(mailKey, 0) > 0) continue
             val item = itemFor(m.title, s.items.value)
             if (item == null) { ActivityLog.add("check", "Depop sale email \"$name\" (${m.buyer.take(30)}): no single listing in the app fits — added as not in app if new"); continue }
-            val onShip = Shipping.load(s).any { it.itemId == item.id && it.platform == "Depop" && now - it.soldAt < 7L * 86_400_000 }
-            if (onShip) { s.setLong(mailKey, now); continue }
-            if (item.sold) { s.setLong(mailKey, now); continue } // already sold in the app (e.g. shipped and cleared from To ship)
-            if (ledger.any { it.itemId == item.id && it.channel == "Depop" && now - it.time < 7L * 86_400_000 }) { s.setLong(mailKey, now); continue }
+            // Is THIS sale (this buyer) already recorded? Listings can have several in stock, so another
+            // recent sale of the same item doesn't count — only one to the same buyer, or one recorded
+            // around the time of this email that has no buyer of its own yet.
+            val handle = Regex("@([A-Za-z0-9_.\\-]+)").find(m.buyer)?.groupValues?.get(1)?.lowercase().orEmpty()
+            val tasks = Shipping.load(s).filter { it.itemId == item.id && it.platform == "Depop" }
+            val day = 24L * 3600_000
+            if (handle.isNotBlank() && tasks.any { it.buyer.lowercase().contains("@$handle") }) { s.setLong(mailKey, now); continue }
+            val when0 = if (m.time > 0) m.time else now
+            val unnamed = tasks.filter { it.buyer.isBlank() && kotlin.math.abs(it.soldAt - when0) < day }.minByOrNull { kotlin.math.abs(it.soldAt - when0) }
+            if (unnamed != null) {
+                // That's this sale: give it this buyer and label so the next email doesn't claim it too.
+                Shipping.update(s, unnamed.soldAt, unnamed.itemId) { it.copy(buyer = m.buyer.take(60), place = it.place.ifBlank { m.place.take(60) }, labelUrl = it.labelUrl.ifBlank { m.labelUrl }) }
+                s.setLong(mailKey, now); continue
+            }
+            val namedNear = tasks.count { it.buyer.isNotBlank() && kotlin.math.abs(it.soldAt - when0) < day }
+            val ledgerNear = ledger.count { it.itemId == item.id && it.channel == "Depop" && kotlin.math.abs(it.time - when0) < day }
+            if (ledgerNear > namedNear) { s.setLong(mailKey, now); continue } // recorded, just not on To ship any more
             // A paid-sale email beats an earlier undo (unpaid offers never send one).
             s.setLong("undo_${item.id}_DEPOP", 0)
             s.setLong(mailKey, now)
@@ -365,7 +378,8 @@ object InvoiceMail {
                 val terms = javax.mail.search.OrTerm(arrayOf(FromStringTerm("mercari.com"), FromStringTerm("depop.com")))
                 val found = folder.search(AndTerm(terms, ReceivedDateTerm(ComparisonTerm.GE, since)))
                 mails += found.filter { Regex("made a sale", RegexOption.IGNORE_CASE).containsMatchIn(it.subject.orEmpty()) }
-                    .mapNotNull { m -> runCatching { parseSale(m.subject.orEmpty(), m.from?.firstOrNull()?.toString().orEmpty().lowercase(), bodyText(m)) }.getOrNull() }
+                    .mapNotNull { m -> runCatching { parseSale(m.subject.orEmpty(), m.from?.firstOrNull()?.toString().orEmpty().lowercase(), bodyText(m))
+                        ?.copy(time = m.receivedDate?.time ?: 0L) }.getOrNull() }
                 folder.close(false)
             } finally { runCatching { store.close() } }
         }
