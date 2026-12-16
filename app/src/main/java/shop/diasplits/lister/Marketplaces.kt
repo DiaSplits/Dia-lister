@@ -233,6 +233,31 @@ object Marketplaces {
         return if (ok) out else null
     }
 
+    private const val DEPOP_SOLD_JS = """
+        async function(){
+          var wait = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };
+          if (/login|signup/.test(location.pathname)) return JSON.stringify({err: 'not logged in'});
+          var last = -1;
+          for (var i = 0; i < 16; i++) {
+            var n = (document.body && document.body.innerText || '').length;
+            if (n > 400 && n === last && i > 4) break;
+            last = n; window.scrollTo(0, document.body.scrollHeight); await wait(700);
+          }
+          var links = [].slice.call(document.querySelectorAll('a[href]')).map(function(a){ return a.getAttribute('href') || ''; });
+          return JSON.stringify({url: location.href, links: links, text: (document.body.innerText || '').slice(0, 30000)});
+        }
+    """
+
+    /** Your Depop sold list (Selling hub → Sold items): product links and the page text, or null if it couldn't be read. */
+    suspend fun depopSold(ctx: Context): Pair<Set<String>, String>? {
+        val raw = PageReader.evalAsync(ctx, "https://www.depop.com/sellinghub/sold-items/", DEPOP_SOLD_JS, timeoutMs = 35_000) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (o.has("err") || !o.optString("url").contains("sellinghub")) return null
+        val slugs = mutableSetOf<String>()
+        o.optJSONArray("links")?.let { a -> for (i in 0 until a.length()) Regex("/products/([A-Za-z0-9_-]+)").find(a.optString(i))?.let { slugs += it.groupValues[1] } }
+        return slugs to o.optString("text")
+    }
+
     /** One of your Vinted items, from your own wardrobe. */
     data class VintedItem(val id: String, val title: String, val url: String, val sold: Boolean)
 

@@ -183,6 +183,27 @@ object SyncEngine {
             }
         }
 
+        // 2c. Depop: your Sold items page in the Selling hub (single-quantity listings; multi-quantity ones are checked by quantity).
+        val depopDone = mutableSetOf<String>()
+        val depopActive = active.filter { it.quantity <= 1 && it.listing(Platform.DEPOP).let { l -> l.state == ListingState.LISTED && (l.url.isNotBlank() || l.listingId.isNotBlank()) } }
+        if (depopActive.isNotEmpty() && store.bool(K.connected(Platform.DEPOP), false)) {
+            val sold = runCatching { Marketplaces.depopSold(ctx) }.getOrNull()
+            if (sold == null) ActivityLog.add("check", "Couldn't read your Depop sold items page; checked listing by listing instead.")
+            else {
+                val (slugs, text) = sold
+                val page = text.lowercase().replace(Regex("[^a-z0-9]"), "")
+                for (item in depopActive) {
+                    val l = item.listing(Platform.DEPOP)
+                    val id = l.listingId.ifBlank { Marketplaces.parseListing(Platform.DEPOP, l.url).orEmpty() }
+                    val key = item.title.lowercase().replace(Regex("[^a-z0-9]"), "").take(28)
+                    // By its Depop link; by title only when the listing has no link (titles can repeat across old sales).
+                    if ((id.isNotBlank() && id in slugs) || (id.isBlank() && key.length >= 12 && page.contains(key))) {
+                        events += SaleEvent(item.id, Platform.DEPOP, 1); depopDone += item.id
+                    }
+                }
+            }
+        }
+
         // 2. Other marketplace listings, a few at a time. Each listing there is one unit (Depop: see below).
         var unknown = 0
         val unreadable = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -190,6 +211,7 @@ object SyncEngine {
             listOf(Platform.MERCARI, Platform.DEPOP, Platform.VINTED).mapNotNull { p ->
                 if (p == Platform.VINTED && vintedDone) return@mapNotNull null
                 if (p == Platform.MERCARI && mercariDone) return@mapNotNull null
+                if (p == Platform.DEPOP && item.id in depopDone) return@mapNotNull null
                 val l = item.listing(p)
                 if (l.state != ListingState.LISTED || (l.url.isBlank() && l.listingId.isBlank())) null else Triple(item, p, l)
             }
