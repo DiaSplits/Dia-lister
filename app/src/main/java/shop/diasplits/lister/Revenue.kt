@@ -248,7 +248,7 @@ object Revenue {
                 // "Ready" on Depop is only your Depop Balance (wallet). Use a number only if the page shows it
                 // right next to "balance" / "available" / "withdraw"; otherwise it's not ready money.
                 val all = texts.joinToString("\n")
-                val shown = Regex("(?:depop balance|available(?: balance| to withdraw)?|withdraw(?:able)?|balance)[^$\\d\\n]{0,40}\\n?[^$\\d\\n]{0,20}-?\\$\\s?([\\d,]+\\.\\d{2})", RegexOption.IGNORE_CASE)
+                val shown = Regex("(?:depop balance|available(?: balance| to withdraw)?|withdraw(?:able)?|balance)[\\s:]{0,6}-?\\$\\s?([\\d,]+\\.\\d{2})", RegexOption.IGNORE_CASE)
                     .findAll(all).map { Math.round((it.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) * 100) }.toList()
                 if (shown.isEmpty()) { available = 0; note = "Depop Balance not shown on the pages read — counted as \$0 ready." }
                 else if (available !in shown) available = shown.first()
