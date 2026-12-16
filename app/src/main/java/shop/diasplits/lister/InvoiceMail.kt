@@ -301,7 +301,8 @@ object InvoiceMail {
         for (m in mails.filter { it.platform == "Depop" && it.title.isNotBlank() }.distinctBy { it.title + it.buyer }) {
             val name = m.title.take(40)
             // Each sale email is acted on once (so undoing it yourself afterwards sticks).
-            val mailKey = "depop_mail_" + (m.title + "|" + m.buyer).hashCode().toUInt().toString(16)
+            // (Emails from Dec 16 on use a new key: 1.10 wrongly marked a repeat sale of a multi-stock item as done.)
+            val mailKey = (if (m.time >= 1797397200000L) "depop_sale_" else "depop_mail_") + (m.title + "|" + m.buyer).hashCode().toUInt().toString(16)
             if (s.long(mailKey, 0) > 0) continue
             val item = itemFor(m.title, s.items.value)
             if (item == null) { ActivityLog.add("check", "Depop sale email \"$name\" (${m.buyer.take(30)}): no single listing in the app fits — added as not in app if new"); continue }
@@ -311,7 +312,8 @@ object InvoiceMail {
             val handle = Regex("@([A-Za-z0-9_.\\-]+)").find(m.buyer)?.groupValues?.get(1)?.lowercase().orEmpty()
             val tasks = Shipping.load(s).filter { it.itemId == item.id && it.platform == "Depop" }
             val day = 24L * 3600_000
-            if (handle.isNotBlank() && tasks.any { it.buyer.lowercase().contains("@$handle") }) { s.setLong(mailKey, now); continue }
+            if (handle.isNotBlank() && tasks.any { it.buyer.lowercase().contains("@$handle") }) {
+                ActivityLog.add("check", "Depop sale email \"$name\" (@$handle): already on To ship"); s.setLong(mailKey, now); continue }
             val when0 = if (m.time > 0) m.time else now
             val unnamed = tasks.filter { it.buyer.isBlank() && kotlin.math.abs(it.soldAt - when0) < day }.minByOrNull { kotlin.math.abs(it.soldAt - when0) }
             if (unnamed != null) {
@@ -319,9 +321,13 @@ object InvoiceMail {
                 Shipping.update(s, unnamed.soldAt, unnamed.itemId) { it.copy(buyer = m.buyer.take(60), place = it.place.ifBlank { m.place.take(60) }, labelUrl = it.labelUrl.ifBlank { m.labelUrl }) }
                 s.setLong(mailKey, now); continue
             }
-            val namedNear = tasks.count { it.buyer.isNotBlank() && kotlin.math.abs(it.soldAt - when0) < day }
-            val ledgerNear = ledger.count { it.itemId == item.id && it.channel == "Depop" && kotlin.math.abs(it.time - when0) < day }
-            if (ledgerNear > namedNear) { s.setLong(mailKey, now); continue } // recorded, just not on To ship any more
+            // A Depop sale of this item recorded since this email came (less those that belong to other named buyers):
+            // that's this one, just not on To ship any more.
+            val since = when0 - 3600_000
+            val namedSince = tasks.count { it.buyer.isNotBlank() && it.soldAt >= since }
+            val ledgerSince = ledger.count { it.itemId == item.id && it.channel == "Depop" && it.time >= since }
+            if (ledgerSince > namedSince) {
+                ActivityLog.add("check", "Depop sale email \"$name\" (@$handle): already counted as a sale"); s.setLong(mailKey, now); continue }
             // A paid-sale email beats an earlier undo (unpaid offers never send one).
             s.setLong("undo_${item.id}_DEPOP", 0)
             s.setLong(mailKey, now)
