@@ -170,56 +170,30 @@ object Revenue {
      * just delivered), with what Depop's sale email says you'll receive. Ready = your Depop Balance only.
      */
     private suspend fun depopExact(ctx: Context): PlatformMoney? {
-        val earnings = withContext(Dispatchers.IO) { InvoiceMail.depopEarnings(ctx, 45) } ?: return null
-        val page = Marketplaces.depopSoldPage(ctx)
-        if (page == null) ActivityLog.add("check", "Depop money: couldn't open your Sold items page")
-        val text = page?.text.orEmpty()
-        val used = mutableSetOf<InvoiceMail.DepopEarning>()
-        val sales = mutableListOf<MoneySale>()
-        var unknown = 0
+        val s = Store.get(ctx)
+        val now = System.currentTimeMillis()
+        // Exact amounts from Depop's sale emails when we have them (matched by buyer), otherwise price minus Depop's fee.
+        val earnings = runCatching { withContext(Dispatchers.IO) { InvoiceMail.depopEarnings(ctx, 20) } }.getOrNull().orEmpty()
+        val ledger = Ledger.load(ctx)
         val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-        // Each row: "Item sold to <buyer>" (the name may be on the next line), then its status and when.
-        val rows = Regex("sold to\\s*\\n?\\s*@?([A-Za-z0-9_.\\-]+)", RegexOption.IGNORE_CASE).findAll(text).toList()
-        for ((k, m) in rows.withIndex()) {
-            val handle = m.groupValues[1].lowercase().removeSuffix("...").trimEnd('.', '…')
-            if (handle.length < 2) continue
-            val endAt = rows.getOrNull(k + 1)?.range?.first ?: minOf(text.length, m.range.last + 300)
-            val after = text.substring(m.range.last + 1, endAt).lowercase()
-            val open = when {
-                Regex("refund|cancel").containsMatchIn(after) -> null
-                Regex("ship with|ship by|to ship|print label|mark as shipped|awaiting shipment|not shipped").containsMatchIn(after) -> "to_ship"
-                Regex("delivered").containsMatchIn(after) ->
-                    // Depop adds it to your balance 2 days after delivery.
-                    if (Regex("minute|hour|\\b1 day|\\b2 days|today|yesterday").containsMatchIn(after)) "pending" else null
-                Regex("shipped|in transit|on its way|out for delivery").containsMatchIn(after) -> "pending"
-                else -> null
-            } ?: continue
-            val e = earnings.firstOrNull { it !in used && it.handle.isNotBlank() && (it.handle.startsWith(handle) || handle.startsWith(it.handle)) }
-            if (e == null) { unknown++; sales += MoneySale("Sold to $handle", "", -1, -1, -1, open, "no sale email found"); continue }
-            used += e
-            sales += MoneySale(e.title.ifBlank { "Sold to $handle" }, fmt.format(java.util.Date(e.time)), e.priceCents,
-                if (e.priceCents > 0 && e.netCents > 0) e.priceCents - e.netCents else -1, e.netCents, open)
-        }
-        if (sales.isEmpty()) {
-            // Show what the page said, so the reading can be fixed.
-            ActivityLog.add("check", "Depop money: no open sales found. Page starts: " + text.replace(Regex("\\s+"), " ").take(700))
-        }
-        var estimated = false
-        if (rows.isEmpty()) {
-            // Couldn't read the page: count Depop sale emails from the last 10 days (ship + delivery + 2 days).
-            estimated = true
-            val cutoff = System.currentTimeMillis() - 10L * 86_400_000
-            for (e in earnings.filter { it.time >= cutoff && it.netCents > 0 })
-                sales += MoneySale(e.title.ifBlank { "Sold to ${e.handle}" }, fmt.format(java.util.Date(e.time)), e.priceCents,
-                    if (e.priceCents > 0) e.priceCents - e.netCents else -1, e.netCents, "pending", "from sale email")
+        val used = mutableSetOf<InvoiceMail.DepopEarning>()
+        // Depop sales from To ship (packed, shipped or not) in the last 2 weeks: ship, delivery, then 2 days to your balance.
+        val tasks = Shipping.load(s).filter { it.platform == Platform.DEPOP.label && now - it.soldAt < 14L * 86_400_000 }
+        val sales = tasks.map { t ->
+            val item = s.get(t.itemId)
+            val handle = Regex("@([A-Za-z0-9_.\\-]+)").find(t.buyer)?.groupValues?.get(1)?.lowercase().orEmpty()
+            val mail = earnings.firstOrNull { it !in used && handle.isNotBlank() && it.handle == handle }
+            mail?.let { used += it }
+            val price = mail?.priceCents?.takeIf { it > 0 }
+                ?: ledger.filter { it.itemId == t.itemId && it.channel == Platform.DEPOP.label }.maxByOrNull { it.time }?.priceCents?.takeIf { it > 0 }?.times(t.units)
+                ?: item?.price?.toDoubleOrNull()?.let { Math.round(it * 100) * t.units } ?: -1L
+            // Depop's payment fee: 3.3% + 45¢ (it's also charged on the shipping the buyer paid, so the email amount is exact).
+            val net = mail?.netCents?.takeIf { it > 0 } ?: if (price > 0) price - (Math.round(price * 0.033) + 45) else -1L
+            MoneySale(item?.title ?: t.name, fmt.format(java.util.Date(t.soldAt)), price, if (price > 0 && net > 0) price - net else -1, net,
+                if (t.shipped) "pending" else "to_ship", if (mail != null) "" else "est. after fees")
         }
         // Ready: only your Depop Balance, if a balance page shows it.
         var available = 0L
-        var note = when {
-            estimated -> "Estimated from your Depop sale emails (last 10 days) — couldn't read the Sold items page."
-            unknown > 0 -> "$unknown sale(s) had no Depop email to read the amount from."
-            else -> ""
-        }
         for (u in listOf("https://www.depop.com/sellinghub/payments/", "https://www.depop.com/settings/balance/")) {
             val raw = PageReader.evalAsync(ctx, u, TEXT_JS, timeoutMs = 25_000) ?: continue
             val text = runCatching { JSONObject(raw).optString("text") }.getOrDefault("")
@@ -227,8 +201,8 @@ object Revenue {
             if (hit != null) { available = Math.round((hit.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) * 100); break }
         }
         val pending = sales.filter { it.netCents > 0 }.sumOf { it.netCents }
-        ActivityLog.add("check", "Depop money: ${sales.size} sale(s) not paid out yet (${page?.summary ?: "page not read"}), from your Depop sale emails")
-        return PlatformMoney("Depop", pending, available, sales, System.currentTimeMillis(), note)
+        ActivityLog.add("check", "Depop money: ${sales.size} Depop sale(s) from To ship in the last 2 weeks (${sales.count { it.availableOn.isEmpty() }} exact from emails)")
+        return PlatformMoney("Depop", pending, available, sales, now, "From your To ship list: Depop sales from the last 2 weeks.")
     }
 
     private suspend fun marketplace(ctx: Context, p: Platform) {
