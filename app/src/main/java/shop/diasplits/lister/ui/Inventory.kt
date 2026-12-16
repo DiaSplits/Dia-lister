@@ -29,6 +29,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -119,6 +121,46 @@ fun InventoryScreen(
     var shipMsg by remember { mutableStateOf<String?>(null) }
     var labelPage by remember { mutableStateOf<shop.diasplits.lister.ShipTask?>(null) }
     labelPage?.let { LabelPageDialog(it) { labelPage = null } }
+    // Where a label PDF goes: your saved app, the print screen, or ask.
+    var pickFor by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
+    fun sendLabel(f: java.io.File, name: String) {
+        val choice = store.str(shop.diasplits.lister.Labels.K_APP)
+        val app = shop.diasplits.lister.Labels.savedApp(ctx)
+        when {
+            choice == "print" -> shop.diasplits.lister.Labels.printPdf(ctx, f, name)
+            app != null -> runCatching { shop.diasplits.lister.Labels.openIn(ctx, f, app) }.onFailure { pickFor = f to name }
+            else -> pickFor = f to name
+        }
+    }
+    pickFor?.let { (f, name) ->
+        val apps = remember { shop.diasplits.lister.Labels.apps(ctx) }
+        var always by remember { mutableStateOf(true) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pickFor = null },
+            title = { Text("Print label with…") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    apps.forEach { a ->
+                        TextButton(onClick = {
+                            if (always) store.setStr(shop.diasplits.lister.Labels.K_APP, a.pkg)
+                            pickFor = null
+                            runCatching { shop.diasplits.lister.Labels.openIn(ctx, f, a) }.onFailure { shipMsg = "Couldn't open ${a.name}: ${it.message}" }
+                        }, modifier = Modifier.fillMaxWidth()) { Text(a.name, modifier = Modifier.fillMaxWidth()) }
+                    }
+                    TextButton(onClick = {
+                        if (always) store.setStr(shop.diasplits.lister.Labels.K_APP, "print")
+                        pickFor = null
+                        shop.diasplits.lister.Labels.printPdf(ctx, f, name)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Android print screen", modifier = Modifier.fillMaxWidth()) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = always, onCheckedChange = { always = it })
+                        Text("Always use this (change in Settings → Shipping)", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickFor = null }) { Text("Cancel") } },
+        )
+    }
     val shipTasks by remember { shop.diasplits.lister.Shipping.load(store); shop.diasplits.lister.Shipping.tasks }.collectAsState()
 
     fun refresh() {
@@ -385,7 +427,7 @@ fun InventoryScreen(
                                         shipMsg = "Getting the label…"
                                         scope.launch {
                                             val f = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Labels.download(ctx, t)?.let { shop.diasplits.lister.Labels.printable(ctx, t, it) } }.getOrNull() }
-                                            if (f != null) { shipMsg = null; shop.diasplits.lister.Labels.printPdf(ctx, f, "Label ${t.name}") }
+                                            if (f != null) { shipMsg = null; sendLabel(f, "Label ${t.name}") }
                                             else { shipMsg = null; labelPage = shop.diasplits.lister.Shipping.open(store).firstOrNull { it.soldAt == t.soldAt && it.itemId == t.itemId } ?: t }
                                         }
                                     }

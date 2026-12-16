@@ -135,6 +135,48 @@ object Labels {
     fun printable(ctx: Context, t: ShipTask, f: File): File =
         if (t.platform == "Vinted") runCatching { to4x6(ctx, f) }.getOrDefault(f) else f
 
+    /** An app that can take a label PDF (your label printer's app, a PDF viewer…). */
+    data class LabelApp(val pkg: String, val name: String, val action: String)
+
+    const val K_APP = "label_app" // package name, "print" for Android's print screen, blank = ask each time
+
+    fun apps(ctx: Context): List<LabelApp> {
+        val pm = ctx.packageManager
+        val out = linkedMapOf<String, LabelApp>()
+        for (action in listOf(android.content.Intent.ACTION_SEND, android.content.Intent.ACTION_VIEW)) {
+            val probe = android.content.Intent(action).apply {
+                if (action == android.content.Intent.ACTION_SEND) type = "application/pdf"
+                else setDataAndType(android.net.Uri.parse("content://x/label.pdf"), "application/pdf")
+            }
+            for (ri in pm.queryIntentActivities(probe, 0)) {
+                val pkg = ri.activityInfo.packageName
+                if (pkg == ctx.packageName || pkg in out) continue
+                out[pkg] = LabelApp(pkg, ri.loadLabel(pm).toString(), action)
+            }
+        }
+        // Label printer apps first.
+        return out.values.sortedBy { if (Regex("munbyn|label|print|rollo|dymo|zebra|phomemo|polono", RegexOption.IGNORE_CASE).containsMatchIn(it.name + it.pkg)) 0 else 1 }
+    }
+
+    /** Sends the label to an app (e.g. MUNBYN Print). */
+    fun openIn(ctx: Context, file: File, app: LabelApp) {
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+        val i = android.content.Intent(app.action).apply {
+            if (app.action == android.content.Intent.ACTION_SEND) { type = "application/pdf"; putExtra(android.content.Intent.EXTRA_STREAM, uri) }
+            else setDataAndType(uri, "application/pdf")
+            setPackage(app.pkg)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(i)
+    }
+
+    /** Your saved choice, if that app is still installed. */
+    fun savedApp(ctx: Context): LabelApp? {
+        val pkg = Store.get(ctx).str(K_APP)
+        if (pkg.isBlank() || pkg == "print") return null
+        return apps(ctx).firstOrNull { it.pkg == pkg }
+    }
+
     /** Clears labels for packages shipped more than 2 weeks ago. */
     fun cleanup(ctx: Context) {
         val cutoff = System.currentTimeMillis() - 14L * 86_400_000

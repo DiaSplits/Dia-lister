@@ -425,6 +425,18 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             )
 
             Section("Shipping")
+            run {
+                var labelApp by remember { mutableStateOf(store.str(shop.diasplits.lister.Labels.K_APP)) }
+                val shown = when (labelApp) { "" -> "Ask each time"; "print" -> "Android print screen"
+                    else -> shop.diasplits.lister.Labels.apps(ctx).firstOrNull { it.pkg == labelApp }?.name ?: labelApp }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Print labels with", fontWeight = FontWeight.SemiBold)
+                        Text(shown, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (labelApp.isNotBlank()) OutlinedButton(onClick = { store.setStr(shop.diasplits.lister.Labels.K_APP, ""); labelApp = "" }) { Text("Ask next time") }
+                }
+            }
             OutlinedTextField(
                 boxesText, { boxesText = it }, label = { Text("Your box sizes (comma separated)") },
                 supportingText = { Text("Each listing suggests one of these. Change it on the listing if needed.") },

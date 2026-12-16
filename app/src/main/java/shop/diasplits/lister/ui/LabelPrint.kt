@@ -85,7 +85,7 @@ fun LabelPageDialog(task: ShipTask, onClose: () -> Unit) {
                                         }
                                     }.getOrNull()
                                 }
-                                if (f != null) { msg = null; Labels.printPdf(ctx, f, "Label ${task.name}") } else msg = "Couldn't download that label."
+                                if (f != null) { msg = null; Labels.savedApp(ctx)?.let { a -> runCatching { Labels.openIn(ctx, f, a) } } ?: Labels.printPdf(ctx, f, "Label ${task.name}") } else msg = "Couldn't download that label."
                             }
                         }
                         loadUrl(task.labelUrl)
