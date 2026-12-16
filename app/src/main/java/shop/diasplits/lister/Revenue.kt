@@ -165,9 +165,59 @@ object Revenue {
         }
     """
 
+    /**
+     * Depop, exactly: each sale on your Sold items page that isn't paid out yet ("Ship with USPS", "Shipped",
+     * just delivered), with what Depop's sale email says you'll receive. Ready = your Depop Balance only.
+     */
+    private suspend fun depopExact(ctx: Context): PlatformMoney? {
+        val earnings = withContext(Dispatchers.IO) { InvoiceMail.depopEarnings(ctx, 45) } ?: return null
+        val page = Marketplaces.depopSoldPage(ctx) ?: return null
+        if (page.rows == 0) { ActivityLog.add("check", "Depop money: couldn't find sales on your Sold items page — using the old way"); return null }
+        val lines = page.text.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val used = mutableSetOf<InvoiceMail.DepopEarning>()
+        val sales = mutableListOf<MoneySale>()
+        var unknown = 0
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        for ((i, l) in lines.withIndex()) {
+            val m = Regex("sold to\\s+@?(\\S+)", RegexOption.IGNORE_CASE).find(l) ?: continue
+            val handle = m.groupValues[1].lowercase().removeSuffix("…").removeSuffix("...").trimEnd('.')
+            val status = lines.getOrNull(i + 1).orEmpty()
+            val whenLine = lines.getOrNull(i + 2).orEmpty().lowercase()
+            val st = status.lowercase()
+            val open = when {
+                "ship with" in st || "ship by" in st || "to ship" in st -> "to_ship"
+                st.startsWith("shipped") || "in transit" in st || "on its way" in st -> "pending"
+                // Depop adds it to your balance 2 days after delivery.
+                st.startsWith("delivered") && Regex("minute|hour|\\b1 day|\\b2 days").containsMatchIn(whenLine) -> "pending"
+                else -> null
+            } ?: continue
+            val e = earnings.firstOrNull { it !in used && it.handle.isNotBlank() && it.handle.startsWith(handle) }
+            if (e == null) { unknown++; sales += MoneySale("Sold to $handle", "", -1, -1, -1, open, "no sale email found"); continue }
+            used += e
+            sales += MoneySale(e.title.ifBlank { "Sold to $handle" }, fmt.format(java.util.Date(e.time)), e.priceCents,
+                if (e.priceCents > 0 && e.netCents > 0) e.priceCents - e.netCents else -1, e.netCents, open)
+        }
+        // Ready: only your Depop Balance, if a balance page shows it.
+        var available = 0L
+        var note = if (unknown > 0) "$unknown sale(s) had no Depop email to read the amount from." else ""
+        for (u in listOf("https://www.depop.com/sellinghub/payments/", "https://www.depop.com/settings/balance/")) {
+            val raw = PageReader.evalAsync(ctx, u, TEXT_JS, timeoutMs = 25_000) ?: continue
+            val text = runCatching { JSONObject(raw).optString("text") }.getOrDefault("")
+            val hit = Regex("(?:depop balance|available(?: balance| to withdraw)?|withdraw(?:able)?|balance)[\\s:]{0,6}-?\\$\\s?([\\d,]+\\.\\d{2})", RegexOption.IGNORE_CASE).find(text)
+            if (hit != null) { available = Math.round((hit.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) * 100); break }
+        }
+        val pending = sales.filter { it.netCents > 0 }.sumOf { it.netCents }
+        ActivityLog.add("check", "Depop money: ${sales.size} sale(s) not paid out yet (${page.summary}), from your Depop sale emails")
+        return PlatformMoney("Depop", pending, available, sales, System.currentTimeMillis(), note)
+    }
+
     private suspend fun marketplace(ctx: Context, p: Platform) {
         val s = Store.get(ctx)
         if (!s.bool(K.connected(p), false)) return
+        if (p == Platform.DEPOP) {
+            val exact = runCatching { depopExact(ctx) }.onFailure { ActivityLog.add("error", "Depop money: ${it.message}") }.getOrNull()
+            if (exact != null) { put(ctx, exact); return }
+        }
         val texts = mutableListOf<String>()
         val links = mutableListOf<Pair<String, String>>() // link text → address, to open each sale
         val reads = if (p == Platform.VINTED) listOf("https://www.vinted.com/" to VINTED_MONEY_JS) else PAGES[p].orEmpty().map { it to TEXT_JS }

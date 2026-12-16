@@ -221,6 +221,37 @@ object InvoiceMail {
      * A sale email for something that isn't a listing in the app (posted straight on the marketplace):
      * adds it to To ship with the buyer and label, so nothing gets missed.
      */
+    /** One Depop sale from its "you made a sale" email: who bought it and exactly what you'll receive. */
+    data class DepopEarning(val handle: String, val title: String, val priceCents: Long, val netCents: Long, val time: Long)
+
+    /** Depop sale emails from the last [days] days, newest first (null if Gmail isn't set up or couldn't be read). */
+    fun depopEarnings(ctx: Context, days: Int = 30): List<DepopEarning>? {
+        val s = Store.get(ctx)
+        if (s.str(K_PASSWORD).isBlank()) return null
+        val since = java.util.Date(System.currentTimeMillis() - days * 86_400_000L)
+        fun cents(x: String?) = x?.replace(",", "")?.toDoubleOrNull()?.let { Math.round(it * 100) } ?: -1L
+        return runCatching {
+            val store = connect(s)
+            try {
+                val folder = openAll(store)
+                val found = folder.search(AndTerm(FromStringTerm("depop.com"), ReceivedDateTerm(ComparisonTerm.GE, since)))
+                val out = found.filter { Regex("made a sale", RegexOption.IGNORE_CASE).containsMatchIn(it.subject.orEmpty()) }.mapNotNull { m ->
+                    runCatching {
+                        val raw = bodyText(m)
+                        val body = raw.replace(Regex("<[^>]+>"), " ").replace("\u00ad", "").replace("\u034f", "")
+                        val sale = parseSale(m.subject.orEmpty(), "depop", raw)
+                        val net = cents(Regex("What you.{1,3}ll receive\\s*\\$\\s?([\\d,]+\\.\\d{2})", RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1))
+                        val price = cents(Regex("Item price\\s*\\$\\s?([\\d,]+\\.\\d{2})", RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1))
+                        DepopEarning(m.subject.orEmpty().substringAfterLast("@", "").trim().lowercase(), sale?.title.orEmpty(), price, net,
+                            m.receivedDate?.time ?: 0L)
+                    }.getOrNull()
+                }.sortedByDescending { it.time }
+                folder.close(false)
+                out
+            } finally { runCatching { store.close() } }
+        }.onFailure { ActivityLog.add("error", "Depop sale emails: ${it.message}") }.getOrNull()
+    }
+
     /** Depop sends its "you made a sale" email (with the label) only once the buyer has paid: remembered for a week. */
     private fun rememberDepopPaid(s: Store, mails: List<SaleMail>) {
         val now = System.currentTimeMillis()

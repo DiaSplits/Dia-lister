@@ -287,7 +287,7 @@ object Marketplaces {
     }
 
     /** Your Depop Sold items page, read once per check: the only place a Depop sale counts as real (paid). */
-    class DepopSoldPage(val slugs: Set<String>, text: String, val pics: Set<String> = emptySet(), val rows: Int = 0, val store: Store? = null) {
+    class DepopSoldPage(val slugs: Set<String>, val text: String, val pics: Set<String> = emptySet(), val rows: Int = 0, val store: Store? = null) {
         private val page = text.lowercase().replace(Regex("[^a-z0-9]"), "")
         val summary get() = "$rows sold rows, ${pics.size} photos"
         suspend fun has(item: Item): Boolean {
