@@ -120,8 +120,13 @@ private fun SourceCard(p: PlatformMoney, expanded: Boolean, onToggle: () -> Unit
             }
             val active = p.sales.filter { it.status == "pending" || it.status == "to_ship" }
             val done = p.sales - active.toSet()
-            if (p.note.isNotBlank()) Text("⚠️ ${p.note}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A5A00))
-            else Text("On its way ${m(p.pendingCents)} · Ready ${m(p.availableCents)} · ${active.size} in progress", style = MaterialTheme.typography.bodyMedium)
+            // A note is a problem only when there are no amounts; otherwise it's just a small line under the totals.
+            if (p.pendingCents < 0 && p.note.isNotBlank()) Text("⚠️ ${p.note}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A5A00))
+            else {
+                Text("On its way ${m(p.pendingCents.coerceAtLeast(0))} · Ready ${m(p.availableCents.coerceAtLeast(0))} · ${active.size} in progress", style = MaterialTheme.typography.bodyMedium)
+                Text("Total ${m(p.pendingCents.coerceAtLeast(0) + p.availableCents.coerceAtLeast(0))}", style = MaterialTheme.typography.titleSmall)
+                if (p.note.isNotBlank()) Text(p.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (expanded) {
                 active.forEach { SaleRow(it) }
                 if (done.isNotEmpty()) {
