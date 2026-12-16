@@ -269,13 +269,18 @@ object InvoiceMail {
         var n = 0
         for (m in mails.filter { it.platform == "Depop" && it.title.isNotBlank() }.distinctBy { it.title + it.buyer }) {
             val name = m.title.take(40)
+            // Each sale email is acted on once (so undoing it yourself afterwards sticks).
+            val mailKey = "depop_mail_" + (m.title + "|" + m.buyer).hashCode().toUInt().toString(16)
+            if (s.long(mailKey, 0) > 0) continue
             val item = itemFor(m.title, s.items.value)
             if (item == null) { ActivityLog.add("check", "Depop sale email \"$name\" (${m.buyer.take(30)}): no single listing in the app fits — added as not in app if new"); continue }
             val onShip = Shipping.load(s).any { it.itemId == item.id && it.platform == "Depop" && now - it.soldAt < 7L * 86_400_000 }
-            if (onShip) continue
-            if (item.sold) { ActivityLog.add("check", "Depop sale email \"$name\": ${item.title.take(40)} is already marked sold (not on To ship — use Edit to add it)"); continue }
-            if (ledger.any { it.itemId == item.id && it.channel == "Depop" && now - it.time < 7L * 86_400_000 }) continue
-            if (now - s.long("undo_${item.id}_DEPOP", 0) < 3L * 86_400_000) { ActivityLog.add("check", "Depop sale email \"$name\": you undid this sale recently — not counted"); continue }
+            if (onShip) { s.setLong(mailKey, now); continue }
+            if (item.sold) { s.setLong(mailKey, now); continue } // already sold in the app (e.g. shipped and cleared from To ship)
+            if (ledger.any { it.itemId == item.id && it.channel == "Depop" && now - it.time < 7L * 86_400_000 }) { s.setLong(mailKey, now); continue }
+            // A paid-sale email beats an earlier undo (unpaid offers never send one).
+            s.setLong("undo_${item.id}_DEPOP", 0)
+            s.setLong(mailKey, now)
             val msg = runCatching { kotlinx.coroutines.runBlocking { SyncEngine.markSold(ctx, item.id, Platform.DEPOP, "") } }.getOrDefault("")
             s.setLong("depop_qty_" + item.id, -1)
             Shipping.load(s).filter { it.itemId == item.id && it.platform == "Depop" }.maxByOrNull { it.soldAt }?.let { t ->
