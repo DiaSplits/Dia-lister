@@ -401,11 +401,17 @@ fun InventoryScreen(
                 var suspects by remember { mutableStateOf(SyncEngine.suspectDepopSales(ctx)) }
                 if (suspects.isNotEmpty()) {
                     var keep by remember(suspects) { mutableStateOf(setOf<String>()) } // ones that really sold
-                    var fixing by remember { mutableStateOf<String?>(null) }
+                    var fixing by remember { mutableStateOf<String?>("Checking your Depop Sold items…") }
+                    // Pre-untick the ones that are really on the Sold items page.
+                    androidx.compose.runtime.LaunchedEffect(suspects) {
+                        val page = runCatching { shop.diasplits.lister.Marketplaces.depopSoldPage(ctx) }.getOrNull()
+                        if (page != null) keep = suspects.filter { e -> store.get(e.itemId)?.let { page.has(it) } == true }.map { it.itemId }.toSet()
+                        fixing = null
+                    }
                     Surface(color = Color(0xFFFFF3CD), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("⚠️ Fix Depop mix-up", style = MaterialTheme.typography.titleMedium)
-                            Text("Tonight's update marked ${suspects.size} Depop listing(s) as sold by mistake. Untick any that REALLY sold, then tap Undo — the rest go back in stock, off To ship, and back up on your website.",
+                            Text("These Depop sales were recorded tonight. Only items on your Depop Sold items page really sold — those are unticked already. Tap Undo for the rest: they go back in stock, off To ship, and back up on your website.",
                                 style = MaterialTheme.typography.bodySmall)
                             suspects.forEach { e ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -418,7 +424,7 @@ fun InventoryScreen(
                                 scope.launch {
                                     var n = 0
                                     for (e in suspects) if (e.itemId !in keep) { runCatching { SyncEngine.undoSale(ctx, e.itemId) }; n++ }
-                                    store.setBool("depop_glitch_fixed", true)
+                                    store.setBool("depop_glitch_fixed2", true)
                                     shipMsg = "Undid $n wrong Depop sale(s). Check Mercari/Vinted for any that say Relist."
                                     suspects = emptyList(); fixing = null
                                 }

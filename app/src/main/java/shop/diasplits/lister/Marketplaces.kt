@@ -242,8 +242,9 @@ object Marketplaces {
             if (n > 400 && n === last && i > 4) break;
             last = n; window.scrollTo(0, document.body.scrollHeight); await wait(700);
           }
-          var links = [].slice.call(document.querySelectorAll('a[href]')).map(function(a){ return a.getAttribute('href') || ''; });
-          return JSON.stringify({url: location.href, links: links, text: (document.body.innerText || '').slice(0, 30000)});
+          var root = document.querySelector('main') || document.body;
+          var links = [].slice.call(root.querySelectorAll('a[href]')).map(function(a){ return a.getAttribute('href') || ''; });
+          return JSON.stringify({url: location.href, links: links, text: (root.innerText || '').slice(0, 40000)});
         }
     """
 
@@ -256,6 +257,22 @@ object Marketplaces {
         o.optJSONArray("links")?.let { a -> for (i in 0 until a.length()) Regex("/products/([A-Za-z0-9_-]+)").find(a.optString(i))?.let { slugs += it.groupValues[1] } }
         return slugs to o.optString("text")
     }
+
+    /** Your Depop Sold items page, read once per check: the only place a Depop sale counts as real (paid). */
+    class DepopSoldPage(val slugs: Set<String>, text: String) {
+        private val page = text.lowercase().replace(Regex("[^a-z0-9]"), "")
+        fun has(item: Item): Boolean {
+            val l = item.listing(Platform.DEPOP)
+            val id = l.listingId.ifBlank { parseListing(Platform.DEPOP, l.url).orEmpty() }
+            if (id.isNotBlank() && id in slugs) return true
+            // Depop shows titles shortened: compare the start of the title (or the description's first line Depop uses as title).
+            val keys = listOf(item.title, item.description.lineSequence().firstOrNull().orEmpty())
+                .map { it.lowercase().replace(Regex("[^a-z0-9]"), "").take(20) }.filter { it.length >= 10 }
+            return keys.any { page.contains(it) }
+        }
+    }
+
+    suspend fun depopSoldPage(ctx: Context): DepopSoldPage? = depopSold(ctx)?.let { (s, t) -> DepopSoldPage(s, t) }
 
     /** One of your Vinted items, from your own wardrobe. */
     data class VintedItem(val id: String, val title: String, val url: String, val sold: Boolean)

@@ -208,6 +208,15 @@ object SyncEngine {
                 }
             }.map { it.await() }
         }
+        // Depop: a listing can look sold while an accepted offer is still unpaid. Only what's on your
+        // Selling hub → Sold items page counts; anything else waits for the next check.
+        var soldPage: Marketplaces.DepopSoldPage? = null
+        var soldPageTried = false
+        suspend fun onDepopSoldPage(item: Item): Boolean {
+            if (!soldPageTried) { soldPageTried = true; soldPage = runCatching { Marketplaces.depopSoldPage(ctx) }.getOrNull()
+                if (soldPage == null) ActivityLog.add("check", "Couldn't read your Depop Sold items page — Depop sales will be confirmed next check") }
+            return soldPage?.has(item) == true
+        }
         for ((item, p, r) in results) {
             if (true) {
                 val l = item.listing(p)
@@ -217,6 +226,11 @@ object SyncEngine {
                     val key = "depop_qty_" + item.id
                     val now = Marketplaces.depopQtyById.remove(l.listingId.ifBlank { Marketplaces.parseListing(p, l.url).orEmpty() })
                     val before = store.long(key, -1L).toInt()
+                    val looksSold = r == SoldCheck.SOLD || (now != null && before > now)
+                    if (looksSold && !onDepopSoldPage(item)) {
+                        ActivityLog.add("check", "Depop: ${item.title.take(40)} looks sold but isn't on your Sold items page yet (unpaid offer?) — not counted")
+                        continue
+                    }
                     if (r == SoldCheck.SOLD) {
                         events += SaleEvent(item.id, p, if (before > 0) before else 1)
                         store.setLong(key, 0)
@@ -544,8 +558,8 @@ object SyncEngine {
     const val BAD_DEPOP_FROM = 1797378900000L
     fun suspectDepopSales(ctx: Context): List<LedgerEntry> {
         val s = Store.get(ctx)
-        if (s.bool("depop_glitch_fixed", false)) return emptyList()
-        return Ledger.load(ctx).filter { it.channel == Platform.DEPOP.label && it.time >= BAD_DEPOP_FROM && it.time <= BAD_DEPOP_FROM + 6 * 3600_000L }
+        if (s.bool("depop_glitch_fixed2", false)) return emptyList()
+        return Ledger.load(ctx).filter { it.channel == Platform.DEPOP.label && it.time >= BAD_DEPOP_FROM }
             .filter { e -> s.get(e.itemId)?.let { it.sold || it.soldCount > 0 } == true }
             .distinctBy { it.itemId }
     }
