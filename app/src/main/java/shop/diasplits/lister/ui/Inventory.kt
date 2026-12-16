@@ -442,13 +442,19 @@ fun InventoryScreen(
             item {
                 var suspects by remember { mutableStateOf(SyncEngine.suspectDepopSales(ctx)) }
                 if (suspects.isNotEmpty()) {
-                    var keep by remember(suspects) { mutableStateOf(setOf<String>()) } // ones that really sold
-                    var fixing by remember { mutableStateOf<String?>("Checking your Depop Sold items…") }
-                    // Pre-untick the ones that are really on the Sold items page.
-                    androidx.compose.runtime.LaunchedEffect(suspects) {
-                        val page = runCatching { shop.diasplits.lister.Marketplaces.depopSoldPage(ctx) }.getOrNull()
-                        if (page != null) keep = suspects.filter { e -> store.get(e.itemId)?.let { page.has(it) } == true }.map { it.itemId }.toSet()
-                        fixing = null
+                    var keep by remember(suspects) { mutableStateOf(DepopFixState.keep ?: setOf()) } // ones that really sold
+                    var fixing by remember { mutableStateOf<String?>(null) }
+                    var checkMsg by remember { mutableStateOf(DepopFixState.msg) }
+                    // Pre-untick the ones that are really on the Sold items page (once; at most ~40 seconds).
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        if (DepopFixState.keep != null) return@LaunchedEffect
+                        checkMsg = "Checking your Depop Sold items…"
+                        val page = kotlinx.coroutines.withTimeoutOrNull(40_000) { runCatching { shop.diasplits.lister.Marketplaces.depopSoldPage(ctx) }.getOrNull() }
+                        if (page != null) {
+                            keep = suspects.filter { e -> store.get(e.itemId)?.let { page.has(it) } == true }.map { it.itemId }.toSet()
+                            checkMsg = if (keep.isEmpty()) "None of these are on your Depop Sold items page." else "Unticked ${keep.size} that are on your Sold items page."
+                        } else checkMsg = "Couldn't open your Depop Sold items page — untick any that really sold."
+                        DepopFixState.keep = keep; DepopFixState.msg = checkMsg
                     }
                     Surface(color = Color(0xFFFFF3CD), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -461,6 +467,7 @@ fun InventoryScreen(
                                     Text(e.title.take(60), style = MaterialTheme.typography.bodySmall)
                                 }
                             }
+                            checkMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
                             Button(enabled = fixing == null, onClick = {
                                 fixing = "Undoing…"
                                 scope.launch {
@@ -655,3 +662,7 @@ fun StatusPill(p: Platform, l: PlatformListing, relist: Boolean = false) {
             .border(1.2.dp, fg.copy(alpha = 0.45f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 3.dp),
     )
 }
+
+
+/** Remembers the Depop Sold items check while you scroll, so it only runs once. */
+private object DepopFixState { var keep: Set<String>? = null; var msg: String? = null }
