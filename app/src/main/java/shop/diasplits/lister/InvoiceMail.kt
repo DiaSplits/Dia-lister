@@ -238,6 +238,7 @@ object InvoiceMail {
             if (inApp) continue
             val p = Platform.values().firstOrNull { it.label == m.platform }
             Shipping.addExternal(s, id, m.title.take(80), m.platform, m.buyer.take(60), m.place.take(60), m.labelUrl)
+            if (m.listingId.isNotBlank()) s.setStr("bundle_id_$id", m.listingId)
             m.labelPdf?.let { pdf -> Shipping.open(s).firstOrNull { it.itemId == id }?.let { t -> Labels.save(ctx, t, pdf) } }
             ActivityLog.add("sale", "Sold on ${p?.label ?: m.platform} (not in the app): ${m.title.take(60)} — added to To ship")
             n++
@@ -288,6 +289,8 @@ object InvoiceMail {
             }
         }
         n += addUnknown(ctx, mails)
+        // Mercari bundles: split into the items they contain (marks them sold in the app).
+        n += runCatching { kotlinx.coroutines.runBlocking { Bundles.resolvePending(ctx) } }.getOrDefault(0)
         if (n > 0) ActivityLog.add("info", "Matched $n sale email(s) to To ship (buyer name and town for your labels)")
         return n
     }
