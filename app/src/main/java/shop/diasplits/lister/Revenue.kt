@@ -146,7 +146,8 @@ object Revenue {
     private val PAGES = mapOf(
         // Sold-but-not-paid list, then the balance dashboard (the pages you use).
         Platform.MERCARI to listOf("https://www.mercari.com/mypage/listings/in_progress/?page=1", "https://www.mercari.com/us/selling/dashboard/"),
-        Platform.DEPOP to listOf("https://www.depop.com/sellinghub/"),
+        // Selling hub, then the Payments / Depop Balance pages (the wallet is the only "ready" money).
+        Platform.DEPOP to listOf("https://www.depop.com/sellinghub/", "https://www.depop.com/sellinghub/payments/", "https://www.depop.com/settings/balance/"),
     )
 
     /** Vinted's website doesn't work well on phones, so ask Vinted's own system (with your login) instead. */
@@ -241,8 +242,18 @@ object Revenue {
             val pageTotal = c(o.opt("pending_total"))
             // The page's own total wins; if it doesn't show one, add up the sales still in progress.
             val pending = if (pageTotal > 0) pageTotal else fromSales
-            put(ctx, PlatformMoney(p.label, pending, c(o.opt("available_total")), withExact, System.currentTimeMillis(),
-                if (pageTotal <= 0 && fromSales > 0) "" else ""))
+            var available = c(o.opt("available_total"))
+            var note = ""
+            if (p == Platform.DEPOP) {
+                // "Ready" on Depop is only your Depop Balance (wallet). Use a number only if the page shows it
+                // right next to "balance" / "available" / "withdraw"; otherwise it's not ready money.
+                val all = texts.joinToString("\n")
+                val shown = Regex("(?:depop balance|available(?: balance| to withdraw)?|withdraw(?:able)?|balance)[^$\\d\\n]{0,40}\\n?[^$\\d\\n]{0,20}-?\\$\\s?([\\d,]+\\.\\d{2})", RegexOption.IGNORE_CASE)
+                    .findAll(all).map { Math.round((it.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) * 100) }.toList()
+                if (shown.isEmpty()) { available = 0; note = "Depop Balance not shown on the pages read — counted as \$0 ready." }
+                else if (available !in shown) available = shown.first()
+            }
+            put(ctx, PlatformMoney(p.label, pending, available, withExact, System.currentTimeMillis(), note))
         } catch (e: Exception) {
             val why = e.message?.take(120) ?: e.javaClass.simpleName
             ActivityLog.add("error", "${p.label} money: $why")
