@@ -220,6 +220,67 @@ object InvoiceMail {
      * A sale email for something that isn't a listing in the app (posted straight on the marketplace):
      * adds it to To ship with the buyer and label, so nothing gets missed.
      */
+    /** Depop sends its "you made a sale" email (with the label) only once the buyer has paid: remembered for a week. */
+    private fun rememberDepopPaid(s: Store, mails: List<SaleMail>) {
+        val now = System.currentTimeMillis()
+        val a = runCatching { org.json.JSONArray(s.str("depop_paid")) }.getOrDefault(org.json.JSONArray())
+        val keep = org.json.JSONArray()
+        val have = mutableSetOf<String>()
+        for (i in 0 until a.length()) { val o = a.optJSONObject(i) ?: continue
+            if (now - o.optLong("at") < 7L * 86_400_000) { keep.put(o); have += o.optString("t") + "|" + o.optString("b") } }
+        for (m in mails) if (m.platform == "Depop" && m.title.isNotBlank() && (m.title + "|" + m.buyer) !in have) {
+            keep.put(org.json.JSONObject().put("t", m.title).put("b", m.buyer).put("at", now)); have += m.title + "|" + m.buyer }
+        s.setStr("depop_paid", keep.toString())
+    }
+
+    /** How well an email's (often cut-off) title fits an item: share of its words found in the item's title or first description line. */
+    private fun fit(title: String, item: Item): Double {
+        fun words(x: String) = x.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 2 }
+        val w = words(title.removeSuffix("...").removeSuffix("…")).let { if (it.size > 3) it.dropLast(1) else it } // last word may be cut off
+        if (w.size < 2) return 0.0
+        val have = (words(item.title) + words(item.description.lineSequence().take(2).joinToString(" "))).toSet()
+        return w.count { it in have }.toDouble() / w.size
+    }
+
+    /** The one item an email is about, or null if none fits well or two fit equally (e.g. two versions of a figure). */
+    private fun itemFor(title: String, items: List<Item>): Item? {
+        val scored = items.map { it to fit(title, it) }.filter { it.second >= 0.9 }.sortedByDescending { it.second }
+        if (scored.isEmpty()) return null
+        if (scored.size > 1 && scored[1].second >= scored[0].second) return null
+        return scored[0].first
+    }
+
+    /** Is there a paid-sale email from Depop for this item in the last week? */
+    fun depopPaid(s: Store, item: Item): Boolean {
+        val a = runCatching { org.json.JSONArray(s.str("depop_paid")) }.getOrDefault(org.json.JSONArray())
+        return (0 until a.length()).any { i -> a.optJSONObject(i)?.optString("t")?.let { itemFor(it, s.items.value)?.id == item.id } == true }
+    }
+
+    /**
+     * A Depop sale email for something in the app that the app hasn't counted yet (e.g. the Depop listing isn't
+     * linked, or the check missed it): the email means it's paid, so mark it sold and put it on To ship.
+     */
+    private fun markDepopFromEmails(ctx: Context, mails: List<SaleMail>): Int {
+        val s = Store.get(ctx)
+        val now = System.currentTimeMillis()
+        val ledger = Ledger.load(ctx)
+        var n = 0
+        for (m in mails.filter { it.platform == "Depop" && it.title.isNotBlank() }.distinctBy { it.title + it.buyer }) {
+            val item = itemFor(m.title, s.items.value)?.takeIf { !it.sold } ?: continue
+            if (ledger.any { it.itemId == item.id && it.channel == "Depop" && now - it.time < 7L * 86_400_000 }) continue
+            if (now - s.long("undo_${item.id}_DEPOP", 0) < 3L * 86_400_000) continue
+            if (Shipping.load(s).any { it.itemId == item.id && it.platform == "Depop" && now - it.soldAt < 7L * 86_400_000 }) continue
+            val msg = runCatching { kotlinx.coroutines.runBlocking { SyncEngine.markSold(ctx, item.id, Platform.DEPOP, "") } }.getOrDefault("")
+            s.setLong("depop_qty_" + item.id, -1)
+            Shipping.load(s).filter { it.itemId == item.id && it.platform == "Depop" }.maxByOrNull { it.soldAt }?.let { t ->
+                Shipping.update(s, t.soldAt, t.itemId) { it.copy(buyer = it.buyer.ifBlank { m.buyer.take(60) }, place = it.place.ifBlank { m.place.take(60) }, labelUrl = it.labelUrl.ifBlank { m.labelUrl }) }
+            }
+            ActivityLog.add("sale", "Depop sale email: ${item.title.take(50)} — counted as sold. $msg".trim())
+            n++
+        }
+        return n
+    }
+
     private fun addUnknown(ctx: Context, mails: List<SaleMail>): Int {
         val s = Store.get(ctx)
         val all = Shipping.load(s)
@@ -288,6 +349,8 @@ object InvoiceMail {
                 n++
             }
         }
+        rememberDepopPaid(s, mails)
+        n += runCatching { markDepopFromEmails(ctx, mails) }.onFailure { ActivityLog.add("error", "Depop sale emails: ${it.message}") }.getOrDefault(0)
         n += addUnknown(ctx, mails)
         // Mercari bundles: split into the items they contain (marks them sold in the app).
         n += runCatching { kotlinx.coroutines.runBlocking { Bundles.resolvePending(ctx) } }.getOrDefault(0)

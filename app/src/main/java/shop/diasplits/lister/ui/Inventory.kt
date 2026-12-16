@@ -461,7 +461,7 @@ fun InventoryScreen(
                         checkMsg = "Checking your Depop Sold items…"
                         val page = kotlinx.coroutines.withTimeoutOrNull(40_000) { runCatching { shop.diasplits.lister.Marketplaces.depopSoldPage(ctx) }.getOrNull() }
                         if (page != null) {
-                            keep = suspects.filter { e -> store.get(e.itemId)?.let { page.has(it) } == true }.map { it.itemId }.toSet()
+                            keep = suspects.filter { e -> SyncEngine.soldElsewhere(ctx, e.itemId) == null && store.get(e.itemId)?.let { page.has(it) } == true }.map { it.itemId }.toSet()
                             checkMsg = if (keep.isEmpty()) "None of these are on your Depop Sold items page." else "Unticked ${keep.size} that are on your Sold items page."
                         } else checkMsg = "Couldn't open your Depop Sold items page — untick any that really sold."
                         DepopFixState.keep = keep; DepopFixState.msg = checkMsg
@@ -474,7 +474,9 @@ fun InventoryScreen(
                             suspects.forEach { e ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     androidx.compose.material3.Checkbox(checked = e.itemId !in keep, onCheckedChange = { c -> keep = if (c) keep - e.itemId else keep + e.itemId })
-                                    Text(e.title.take(60), style = MaterialTheme.typography.bodySmall)
+                                    val other = remember(e.itemId) { SyncEngine.soldElsewhere(ctx, e.itemId) }
+                                    Text(e.title.take(60) + (other?.let { "\n(sold on $it — only the extra Depop record is removed; stays sold)" } ?: ""),
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             checkMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
@@ -482,7 +484,11 @@ fun InventoryScreen(
                                 fixing = "Undoing…"
                                 scope.launch {
                                     var n = 0
-                                    for (e in suspects) if (e.itemId !in keep) { runCatching { SyncEngine.undoSale(ctx, e.itemId) }; n++ }
+                                    for (e in suspects) if (e.itemId !in keep) {
+                                        if (SyncEngine.soldElsewhere(ctx, e.itemId) != null) runCatching { SyncEngine.dropExtraDepop(ctx, e.itemId) }
+                                        else runCatching { SyncEngine.undoSale(ctx, e.itemId) }
+                                        n++
+                                    }
                                     store.setBool("depop_glitch_fixed2", true)
                                     shipMsg = "Undid $n wrong Depop sale(s). Check Mercari/Vinted for any that say Relist."
                                     suspects = emptyList(); fixing = null

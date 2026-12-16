@@ -143,6 +143,24 @@ object Marketplaces {
         return null
     }
 
+    /** Each Depop photo has its own id in its address (same for every size): how a sold-page thumbnail is matched to a listing. */
+    val depopPicsById = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+    fun picKeys(text: String): Set<String> =
+        Regex("depop\\.com/b\\d+/\\d+/([A-Za-z0-9_-]{6,})/").findAll(text.replace("\\/", "/").replace("%2F", "/")).map { it.groupValues[1] }.toSet()
+
+    /** Photo ids of one of your Depop listings (from the last check, or looked up now). */
+    suspend fun depopPicKeys(id: String): Set<String> {
+        depopPicsById[id]?.let { return it }
+        depopApi(id)
+        depopPicsById[id]?.let { return it }
+        val (code, html) = runCatching { get(canonicalUrl(Platform.DEPOP, id), Platform.DEPOP.home) }.getOrDefault(0 to "")
+        if (code !in 200..299) return emptySet()
+        // The page also shows other listings: keep only photos from the same shop as the main (first) photo.
+        val all = Regex("depop\\.com/b\\d+/(\\d+)/([A-Za-z0-9_-]{6,})/").findAll(html.replace("\\/", "/")).toList()
+        val shop = all.firstOrNull()?.groupValues?.get(1) ?: return emptySet()
+        return all.filter { it.groupValues[1] == shop }.map { it.groupValues[2] }.toSet().also { if (it.isNotEmpty()) depopPicsById[id] = it }
+    }
+
     private suspend fun depopApi(id: String): SoldCheck {
         depopQtyById.remove(id)
         val token = cookieValue(cookies(Platform.DEPOP.home), "access_token")
@@ -158,6 +176,7 @@ object Marketplaces {
             val o = runCatching { JSONObject(body) }.getOrNull() ?: continue
             val st = o.optString("status").lowercase()
             depopQty(o)?.let { depopQtyById[id] = it }
+            picKeys(body).takeIf { it.isNotEmpty() }?.let { depopPicsById[id] = it }
             if (o.optBoolean("sold") || o.optBoolean("isSold") || st in setOf("sold", "sold_out", "soldout", "purchased")) return SoldCheck.SOLD
             if (st.contains("onsale") || st.contains("on_sale") || st == "active" || o.has("sold")) return SoldCheck.ACTIVE
         }
@@ -244,27 +263,41 @@ object Marketplaces {
           }
           var root = document.querySelector('main') || document.body;
           var links = [].slice.call(root.querySelectorAll('a[href]')).map(function(a){ return a.getAttribute('href') || ''; });
-          return JSON.stringify({url: location.href, links: links, text: (root.innerText || '').slice(0, 40000)});
+          var imgs = [];
+          [].slice.call(root.querySelectorAll('img, source')).forEach(function(im){
+            imgs.push(im.currentSrc || ''); imgs.push(im.getAttribute('src') || ''); imgs.push(im.getAttribute('srcset') || '');
+          });
+          [].slice.call(root.querySelectorAll('[style*="url("]')).forEach(function(el){ imgs.push(el.getAttribute('style') || ''); });
+          var pics = imgs.map(function(u){ try { return decodeURIComponent(u); } catch(e) { return u; } }).join(' ');
+          var rows = ((root.innerText || '').match(/sold to/gi) || []).length;
+          return JSON.stringify({url: location.href, links: links, pics: pics.slice(0, 200000), rows: rows, text: (root.innerText || '').slice(0, 40000)});
         }
     """
 
     /** Your Depop sold list (Selling hub → Sold items): product links and the page text, or null if it couldn't be read. */
-    suspend fun depopSold(ctx: Context): Pair<Set<String>, String>? {
+    suspend fun depopSold(ctx: Context): Pair<Set<String>, String>? = depopSoldPage(ctx)?.let { it.slugs to "" }
+
+    suspend fun depopSoldPage(ctx: Context): DepopSoldPage? {
         val raw = PageReader.evalAsync(ctx, "https://www.depop.com/sellinghub/sold-items/", DEPOP_SOLD_JS, timeoutMs = 35_000) ?: return null
         val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         if (o.has("err") || !o.optString("url").contains("sellinghub")) return null
         val slugs = mutableSetOf<String>()
         o.optJSONArray("links")?.let { a -> for (i in 0 until a.length()) Regex("/products/([A-Za-z0-9_-]+)").find(a.optString(i))?.let { slugs += it.groupValues[1] } }
-        return slugs to o.optString("text")
+        return DepopSoldPage(slugs, o.optString("text"), picKeys(o.optString("pics")), o.optInt("rows"), Store.get(ctx))
     }
 
     /** Your Depop Sold items page, read once per check: the only place a Depop sale counts as real (paid). */
-    class DepopSoldPage(val slugs: Set<String>, text: String) {
+    class DepopSoldPage(val slugs: Set<String>, text: String, val pics: Set<String> = emptySet(), val rows: Int = 0, val store: Store? = null) {
         private val page = text.lowercase().replace(Regex("[^a-z0-9]"), "")
-        fun has(item: Item): Boolean {
+        val summary get() = "$rows sold rows, ${pics.size} photos"
+        suspend fun has(item: Item): Boolean {
             val l = item.listing(Platform.DEPOP)
             val id = l.listingId.ifBlank { parseListing(Platform.DEPOP, l.url).orEmpty() }
             if (id.isNotBlank() && id in slugs) return true
+            // The Sold items page shows only "Item sold to …" and a photo: match the photo.
+            if (id.isNotBlank() && pics.isNotEmpty() && depopPicKeys(id).any { it in pics }) return true
+            // Or a Depop "you made a sale" email for it (sent only once the buyer has paid).
+            if (store != null && InvoiceMail.depopPaid(store, item)) return true
             // Depop shows titles shortened: compare the start of the title (or the description's first line Depop uses as title).
             val keys = listOf(item.title, item.description.lineSequence().firstOrNull().orEmpty())
                 .map { it.lowercase().replace(Regex("[^a-z0-9]"), "").take(20) }.filter { it.length >= 10 }
@@ -272,7 +305,6 @@ object Marketplaces {
         }
     }
 
-    suspend fun depopSoldPage(ctx: Context): DepopSoldPage? = depopSold(ctx)?.let { (s, t) -> DepopSoldPage(s, t) }
 
     /** One of your Vinted items, from your own wardrobe. */
     data class VintedItem(val id: String, val title: String, val url: String, val sold: Boolean)

@@ -214,7 +214,8 @@ object SyncEngine {
         var soldPageTried = false
         suspend fun onDepopSoldPage(item: Item): Boolean {
             if (!soldPageTried) { soldPageTried = true; soldPage = runCatching { Marketplaces.depopSoldPage(ctx) }.getOrNull()
-                if (soldPage == null) ActivityLog.add("check", "Couldn't read your Depop Sold items page — Depop sales will be confirmed next check") }
+                if (soldPage == null) ActivityLog.add("check", "Couldn't read your Depop Sold items page — Depop sales will be confirmed next check")
+                else ActivityLog.add("check", "Depop Sold items page: ${soldPage!!.summary}") }
             return soldPage?.has(item) == true
         }
         for ((item, p, r) in results) {
@@ -556,10 +557,23 @@ object SyncEngine {
 
     /** Depop sales recorded by versions 0.89–0.90 (Dec 15, 2026 evening), which marked unsold listings as sold. */
     const val BAD_DEPOP_FROM = 1797378900000L
+    const val BAD_DEPOP_TO = 1797390000000L
+
+    /** The item also has a sale recorded somewhere else (e.g. a Mercari bundle) — its Depop record is just a duplicate. */
+    fun soldElsewhere(ctx: Context, id: String): String? =
+        Ledger.load(ctx).firstOrNull { it.itemId == id && it.channel != Platform.DEPOP.label && it.time >= BAD_DEPOP_FROM - 7L * 86_400_000 }?.channel
+
+    /** Drops only the extra Depop record (and its Depop To ship entry) — stock and other listings stay as they are. */
+    fun dropExtraDepop(ctx: Context, id: String) {
+        Ledger.removeLatestOn(ctx, id, Platform.DEPOP.label)
+        val s = Store.get(ctx)
+        Shipping.load(s).filter { it.itemId == id && it.platform == Platform.DEPOP.label && !it.shipped }.maxByOrNull { it.soldAt }?.let { Shipping.remove(s, it.soldAt, it.itemId) }
+        s.update(id) { it.withListing(Platform.DEPOP, it.listing(Platform.DEPOP).let { l -> if (l.state == ListingState.SOLD) l.copy(state = ListingState.DELISTED, message = "Sold on another site") else l }) }
+    }
     fun suspectDepopSales(ctx: Context): List<LedgerEntry> {
         val s = Store.get(ctx)
         if (s.bool("depop_glitch_fixed2", false)) return emptyList()
-        return Ledger.load(ctx).filter { it.channel == Platform.DEPOP.label && it.time >= BAD_DEPOP_FROM }
+        return Ledger.load(ctx).filter { it.channel == Platform.DEPOP.label && it.time >= BAD_DEPOP_FROM && it.time < BAD_DEPOP_TO }
             .filter { e -> s.get(e.itemId)?.let { it.sold || it.soldCount > 0 } == true }
             .distinctBy { it.itemId }
     }
