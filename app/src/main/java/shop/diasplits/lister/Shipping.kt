@@ -51,7 +51,11 @@ object Shipping {
             _tasks.value = runCatching {
                 val a = JSONArray(s.str(K.SHIP_TASKS))
                 (0 until a.length()).map { ShipTask.fromJson(a.getJSONObject(it)) }
-            }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList()).map { t ->
+                // An older version guessed "Unknown" for Vinted buyers (and a wrong label link): clear it so the email is read again.
+                fun bad(x: String) = x.trim().equals("unknown", true) || x.contains("Unknown · Unknown")
+                if (bad(t.buyer) || bad(t.place)) t.copy(buyer = "", place = "", labelUrl = if (t.platform == "Vinted") "" else t.labelUrl) else t
+            }
             loaded = true
         }
         return _tasks.value

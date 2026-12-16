@@ -280,7 +280,8 @@ object InvoiceMail {
                     ?: continue
                 used += hit
                 Shipping.update(s, t.soldAt, t.itemId) {
-                    it.copy(buyer = it.buyer.ifBlank { hit.buyer.take(60) }, place = it.place.ifBlank { hit.place.take(60) }, labelUrl = it.labelUrl.ifBlank { hit.labelUrl })
+                    it.copy(buyer = it.buyer.ifBlank { hit.buyer.take(60) }, place = it.place.ifBlank { hit.place.take(60) },
+                        labelUrl = if (hit.labelPdf != null) "" else it.labelUrl.ifBlank { hit.labelUrl })
                 }
                 hit.labelPdf?.let { Labels.save(ctx, t, it) }
                 n++
