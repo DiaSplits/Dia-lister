@@ -183,26 +183,8 @@ object SyncEngine {
             }
         }
 
-        // 2c. Depop: your Sold items page in the Selling hub (single-quantity listings; multi-quantity ones are checked by quantity).
+        // (Depop's Sold items page isn't used to mark sales: it marked unsold listings by mistake.)
         val depopDone = mutableSetOf<String>()
-        val depopActive = active.filter { it.quantity <= 1 && it.listing(Platform.DEPOP).let { l -> l.state == ListingState.LISTED && (l.url.isNotBlank() || l.listingId.isNotBlank()) } }
-        if (depopActive.isNotEmpty() && store.bool(K.connected(Platform.DEPOP), false)) {
-            val sold = runCatching { Marketplaces.depopSold(ctx) }.getOrNull()
-            if (sold == null) ActivityLog.add("check", "Couldn't read your Depop sold items page; checked listing by listing instead.")
-            else {
-                val (slugs, text) = sold
-                val page = text.lowercase().replace(Regex("[^a-z0-9]"), "")
-                for (item in depopActive) {
-                    val l = item.listing(Platform.DEPOP)
-                    val id = l.listingId.ifBlank { Marketplaces.parseListing(Platform.DEPOP, l.url).orEmpty() }
-                    val key = item.title.lowercase().replace(Regex("[^a-z0-9]"), "").take(28)
-                    // By its Depop link; by title only when the listing has no link (titles can repeat across old sales).
-                    if ((id.isNotBlank() && id in slugs) || (id.isBlank() && key.length >= 12 && page.contains(key))) {
-                        events += SaleEvent(item.id, Platform.DEPOP, 1); depopDone += item.id
-                    }
-                }
-            }
-        }
 
         // 2. Other marketplace listings, a few at a time. Each listing there is one unit (Depop: see below).
         var unknown = 0
@@ -556,6 +538,16 @@ object SyncEngine {
             (if (byHand.isNotEmpty()) " Relist it on ${byHand.joinToString { it.label }} (button on the item)." else "")
         ActivityLog.add("sale", msg)
         return msg
+    }
+
+    /** Depop sales recorded by versions 0.89–0.90 (Dec 15, 2026 evening), which marked unsold listings as sold. */
+    const val BAD_DEPOP_FROM = 1797378900000L
+    fun suspectDepopSales(ctx: Context): List<LedgerEntry> {
+        val s = Store.get(ctx)
+        if (s.bool("depop_glitch_fixed", false)) return emptyList()
+        return Ledger.load(ctx).filter { it.channel == Platform.DEPOP.label && it.time >= BAD_DEPOP_FROM && it.time <= BAD_DEPOP_FROM + 6 * 3600_000L }
+            .filter { e -> s.get(e.itemId)?.let { it.sold || it.soldCount > 0 } == true }
+            .distinctBy { it.itemId }
     }
 
     /** Last one sold: hide it from the POS and take it down everywhere else. */

@@ -118,12 +118,12 @@ object Marketplaces {
         val v = near(html, id, Regex("\"(?:sold|isSold|status|productStatus)\"\\s*:\\s*\"?([A-Za-z_]+)\"?"))?.lowercase()
         when {
             v == null -> {}
-            v == "true" || "sold" in v || v == "purchased" -> return SoldCheck.SOLD
+            v == "true" || v == "sold" || v == "sold_out" || v == "soldout" || v == "purchased" -> return SoldCheck.SOLD
             v == "false" || "onsale" in v || "on_sale" in v || v == "active" -> return SoldCheck.ACTIVE
         }
         // Rendered page: a "Sold" label and no way to buy it.
         // (Only specific phrases: the page also shows "Sold" badges on other people's items.)
-        val sold = Regex("This item (?:is|has been) sold|item has sold|You sold this item|Sold out|This item is no longer available", RegexOption.IGNORE_CASE).containsMatchIn(html)
+        val sold = Regex("This item (?:is|has been) sold|item has sold|You sold this item", RegexOption.IGNORE_CASE).containsMatchIn(html)
         val buyable = Regex(">\\s*(Buy now|Add to bag|Make offer|Edit item|Edit listing)\\s*<", RegexOption.IGNORE_CASE).containsMatchIn(html)
         return when { sold && !buyable -> SoldCheck.SOLD; buyable -> SoldCheck.ACTIVE; else -> SoldCheck.UNKNOWN }
     }
@@ -158,8 +158,7 @@ object Marketplaces {
             val o = runCatching { JSONObject(body) }.getOrNull() ?: continue
             val st = o.optString("status").lowercase()
             depopQty(o)?.let { depopQtyById[id] = it }
-            val qtyLeft = depopQtyById[id]
-            if (o.optBoolean("sold") || o.optBoolean("isSold") || "sold" in st || st == "purchased" || (qtyLeft != null && qtyLeft <= 0)) return SoldCheck.SOLD
+            if (o.optBoolean("sold") || o.optBoolean("isSold") || st in setOf("sold", "sold_out", "soldout", "purchased")) return SoldCheck.SOLD
             if (st.contains("onsale") || st.contains("on_sale") || st == "active" || o.has("sold")) return SoldCheck.ACTIVE
         }
         return SoldCheck.UNKNOWN
