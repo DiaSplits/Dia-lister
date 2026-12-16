@@ -213,7 +213,8 @@ object InvoiceMail {
     }
     private fun sameTitle(a0: String, b0: String): Boolean {
         val a = norm(a0).take(24); val b = norm(b0)
-        return a.length >= 6 && (b.contains(a) || a.contains(b.take(24)))
+        // (Both need real text: a blank or very short title would otherwise "match" every email.)
+        return a.length >= 10 && b.length >= 10 && (b.contains(a) || a.contains(b.take(24)))
     }
 
     /**
@@ -244,9 +245,10 @@ object InvoiceMail {
 
     /** The one item an email is about, or null if none fits well or two fit equally (e.g. two versions of a figure). */
     private fun itemFor(title: String, items: List<Item>): Item? {
-        val scored = items.map { it to fit(title, it) }.filter { it.second >= 0.9 }.sortedByDescending { it.second }
+        val scored = items.map { it to fit(title, it) }.filter { it.second >= 0.75 }.sortedByDescending { it.second }
         if (scored.isEmpty()) return null
-        if (scored.size > 1 && scored[1].second >= scored[0].second) return null
+        // Two items fit about as well (e.g. two versions of the same figure): don't guess.
+        if (scored.size > 1 && scored[1].second >= scored[0].second - 0.1) return null
         return scored[0].first
     }
 
@@ -266,10 +268,14 @@ object InvoiceMail {
         val ledger = Ledger.load(ctx)
         var n = 0
         for (m in mails.filter { it.platform == "Depop" && it.title.isNotBlank() }.distinctBy { it.title + it.buyer }) {
-            val item = itemFor(m.title, s.items.value)?.takeIf { !it.sold } ?: continue
+            val name = m.title.take(40)
+            val item = itemFor(m.title, s.items.value)
+            if (item == null) { ActivityLog.add("check", "Depop sale email \"$name\" (${m.buyer.take(30)}): no single listing in the app fits — added as not in app if new"); continue }
+            val onShip = Shipping.load(s).any { it.itemId == item.id && it.platform == "Depop" && now - it.soldAt < 7L * 86_400_000 }
+            if (onShip) continue
+            if (item.sold) { ActivityLog.add("check", "Depop sale email \"$name\": ${item.title.take(40)} is already marked sold (not on To ship — use Edit to add it)"); continue }
             if (ledger.any { it.itemId == item.id && it.channel == "Depop" && now - it.time < 7L * 86_400_000 }) continue
-            if (now - s.long("undo_${item.id}_DEPOP", 0) < 3L * 86_400_000) continue
-            if (Shipping.load(s).any { it.itemId == item.id && it.platform == "Depop" && now - it.soldAt < 7L * 86_400_000 }) continue
+            if (now - s.long("undo_${item.id}_DEPOP", 0) < 3L * 86_400_000) { ActivityLog.add("check", "Depop sale email \"$name\": you undid this sale recently — not counted"); continue }
             val msg = runCatching { kotlinx.coroutines.runBlocking { SyncEngine.markSold(ctx, item.id, Platform.DEPOP, "") } }.getOrDefault("")
             s.setLong("depop_qty_" + item.id, -1)
             Shipping.load(s).filter { it.itemId == item.id && it.platform == "Depop" }.maxByOrNull { it.soldAt }?.let { t ->
@@ -292,7 +298,7 @@ object InvoiceMail {
             // Already a To ship entry for it (shipped or not)?
             if (all.any { it.platform == m.platform && (it.buyer.isNotBlank() && it.buyer == m.buyer.take(60) || sameTitle(m.title, s.get(it.itemId)?.title ?: it.name)) }) continue
             // In the app: the sale check handles it (and takes it down elsewhere).
-            val inApp = s.items.value.any { item ->
+            val inApp = (m.platform == "Depop" && itemFor(m.title, s.items.value) != null) || s.items.value.any { item ->
                 (m.listingId.isNotBlank() && item.listing(Platform.MERCARI).listingId.let { it.isNotBlank() && m.listingId.contains(it.removePrefix("m")) }) ||
                     sameTitle(m.title, item.title)
             }
