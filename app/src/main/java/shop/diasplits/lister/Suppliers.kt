@@ -130,6 +130,7 @@ object Suppliers {
         for (i in 0 until pkgs.length()) pkgs.optJSONObject(i)?.let { p -> pkgShip[p.optString("package")] = p.optDouble("intl_shipping_jpy", 0.0) to p.optString("tracking") }
         val items = o.optJSONArray("items") ?: JSONArray()
         val parsed = (0 until items.length()).mapNotNull { items.optJSONObject(it) }
+            .filterNot { isPersonal(s, it.optString("id"), it.optString("title_jp") + " " + it.optString("title_en")) }
         // International shipping of a package is split over its items by price.
         val pkgValue = parsed.groupBy { it.optString("package") }.mapValues { (_, l) -> l.sumOf { it.optDouble("price_jpy", 0.0) } }
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US); val mfmt = SimpleDateFormat("yyyy-MM", Locale.US)
@@ -159,9 +160,49 @@ object Suppliers {
         ss.updateAll { l -> lines.firstOrNull { it.key == l.key }?.let { n ->
             l.copy(status = if (l.status == "arrived") "arrived" else n.status, landedCents = n.landedCents, tracking = n.tracking.ifBlank { l.tracking })
         } ?: l }
+        applyKnown(ctx)
         s.setLong("buyee_last_sync", System.currentTimeMillis())
         return ("Buyee: ${lines.size} item(s), ${lines.count { it.status != "arrived" }} still on the way " +
             "(¥1 = $${"%.4f".format(rate)}).").also { ActivityLog.add("unity", it) }
+    }
+
+    /** Buyee things that are yours, not stock (ids or words in the title). Never counted as costs. */
+    private const val K_PERSONAL = "buyee_personal"
+    fun isPersonal(s: Store, id: String, title: String): Boolean =
+        s.str(K_PERSONAL, "M26110704529|kate spade").split("|").map { it.trim().lowercase() }.filter { it.isNotBlank() }
+            .any { k -> id.lowercase().contains(k) || title.lowercase().contains(k) }
+
+    /**
+     * Costs worked out by hand from Buyee's own pages, kept over whatever the sync reads.
+     * Shipment ECTSO00002220227 (shipped Nov 27, $195.43 for packages W2610199231 6,620 g + W2611259111 7,420 g):
+     * W2611259111's share by weight (international, domestic, customs) + its own ¥100 extension, then split over
+     * its items by weight (Precure lot 2.98 kg, Kate Spade ~0.8 kg, Spy x Family lot the rest), with customs by value.
+     * The Kate Spade bag is personal, so its share is left out.
+     */
+    private data class Fixed(val key: String, val name: String, val series: String, val date: Long, val unitCents: Long,
+                             val landedCents: Long, val tracking: String, val note: String)
+    private val FIXED = listOf(
+        Fixed("buyee:R26100903591", "Precure / bishoujo goods lot — plush, mascots, small items (2.98 kg)", "Precure",
+            1791504000000L, 2670, 6182, "ECTSO00002220227", "Landed: ¥4,020 lot + ¥5,328 share of shipping & customs"),
+        Fixed("buyee:R26100703909", "Anime goods lot — Spy x Family, Tokyo Revengers, Osomatsu-san mascots", "Spy x Family",
+            1791331200000L, 2189, 6382, "ECTSO00002220227", "Landed: ¥3,300 lot + ¥6,362 share of shipping & customs"),
+    )
+
+    /** Puts the hand-worked Buyee costs in (and personal things out). Run at start and after each sync. */
+    fun applyKnown(ctx: Context) {
+        val s = Store.get(ctx)
+        val ss = SupplyStore.get(ctx)
+        ss.removeWhere { it.source == "Buyee" && isPersonal(s, it.orderNo, it.name + " " + it.series) }
+        val have = ss.lines.value.associateBy { it.key }
+        ss.upsert(FIXED.filter { it.key !in have }.map { f ->
+            SupplyLine(key = f.key, orderNo = f.key.removePrefix("buyee:"), orderDate = f.date, sku = "", name = f.name, qty = 1,
+                unitCents = f.unitCents, landedCents = f.landedCents, arrival = "2026-12", dateNote = f.note, source = "Buyee",
+                looked = true, series = f.series, status = "shipped", tracking = f.tracking)
+        })
+        ss.updateAll { l -> FIXED.firstOrNull { it.key == l.key }?.let { f ->
+            l.copy(unitCents = f.unitCents, landedCents = f.landedCents, dateNote = f.note,
+                tracking = l.tracking.ifBlank { f.tracking }, status = if (l.status == "arrived") "arrived" else "shipped")
+        } ?: l }
     }
 
     /** Daily, from the background check. */

@@ -119,6 +119,8 @@ class SupplyStore private constructor(ctx: Context) {
         _lines.value = _lines.value.map { if (it.key == key) f(it) else it }; save()
     }
 
+    @Synchronized fun removeWhere(f: (SupplyLine) -> Boolean) { _lines.value = _lines.value.filterNot(f); save() }
+
     @Synchronized fun updateAll(f: (SupplyLine) -> SupplyLine) { _lines.value = _lines.value.map(f); save() }
 
     @Synchronized fun addShipment(s: SupplyShipment) { _shipments.value = _shipments.value.filter { it.id != s.id } + s; save() }

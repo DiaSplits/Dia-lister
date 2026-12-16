@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
         Offline.watch(this)
         DiaLook.night = Store.get(this).bool(K.NIGHT_MODE, false)
         runCatching { KnownCosts.apply(this) }
+        runCatching { Suppliers.applyKnown(this) }
         // After an update, forget AI "used up" marks (older versions could mark them by mistake).
         runCatching {
             val st = Store.get(this)
