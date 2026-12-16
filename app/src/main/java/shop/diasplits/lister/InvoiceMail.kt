@@ -189,7 +189,7 @@ object InvoiceMail {
                 runCatching {
                     val body = bodyText(m).replace(Regex("<[^>]+>"), " ")
                     val item = Regex("Item:\\s*(.+)").find(body)?.groupValues?.get(1)?.trim()?.takeIf { it.length > 3 } ?: title
-                    val tracking = Regex("Tracking code:\\s*([A-Z0-9]{8,})").find(body)?.groupValues?.get(1).orEmpty()
+                    val tracking = Regex("Tracking code:\\s*([A-Z0-9]{8,}?)(?=Shipping|Package|Transaction|[^A-Z0-9]|$)").find(body)?.groupValues?.get(1).orEmpty()
                     val files = mutableListOf<Pair<String, ByteArray>>(); runCatching { pdfs(m, files) }
                     out += SaleMail("Vinted", "", item, "Vinted buyer", if (tracking.isNotBlank()) "tracking $tracking" else "", "", files.firstOrNull()?.second)
                 }

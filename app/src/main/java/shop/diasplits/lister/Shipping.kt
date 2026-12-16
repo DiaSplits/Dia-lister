@@ -54,7 +54,9 @@ object Shipping {
             }.getOrDefault(emptyList()).map { t ->
                 // An older version guessed "Unknown" for Vinted buyers (and a wrong label link): clear it so the email is read again.
                 fun bad(x: String) = x.trim().equals("unknown", true) || x.contains("Unknown · Unknown")
-                if (bad(t.buyer) || bad(t.place)) t.copy(buyer = "", place = "", labelUrl = if (t.platform == "Vinted") "" else t.labelUrl) else t
+                if (bad(t.buyer) || bad(t.place)) t.copy(buyer = "", place = "", labelUrl = if (t.platform == "Vinted") "" else t.labelUrl)
+                else if (t.platform == "Vinted" && Regex("^tracking [A-Z0-9]{8,}S$").matches(t.place)) t.copy(place = t.place.dropLast(1)) // read "Shipping" into it
+                else t
             }
             loaded = true
         }

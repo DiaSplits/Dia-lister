@@ -326,7 +326,7 @@ fun InventoryScreen(
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("📦 To ship (${openShips.size})", style = MaterialTheme.typography.titleMedium)
-                        openShips.sortedBy { it.shipBy }.forEach { t ->
+                        openShips.sortedWith(compareBy({ it.packed }, { it.shipBy })).forEach { t ->
                             val hoursLeft = ((t.shipBy - System.currentTimeMillis()) / 3_600_000L)
                             var rowMenu by remember(t.soldAt, t.itemId) { mutableStateOf(false) }
                             val photo = store.get(t.itemId)?.photos?.firstOrNull()
