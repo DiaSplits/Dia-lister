@@ -72,7 +72,7 @@ object Labels {
      * turns it upright and fits it onto a 4×6 page. Labels that are already 4×6 are left as they are.
      */
     fun to4x6(ctx: Context, src: File): File {
-        val out = File(src.parentFile, src.nameWithoutExtension + "-4x6.pdf")
+        val out = File(src.parentFile, src.nameWithoutExtension + "-4x6b.pdf") // "b": the newer crop
         if (out.exists() && out.lastModified() >= src.lastModified()) return out
         val pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)
         android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
@@ -106,7 +106,16 @@ object Labels {
                 for (y in rows) { val o = y * bw; for (x in 0 until bw) if (dark(o + x)) { if (x < l) l = x; if (x > rr) rr = x } }
                 if (rr < 0) null else Box(l, rows.first, rr, rows.last)
             }
-            val best = boxes.maxByOrNull { b ->
+            // A label can have blank space inside it (e.g. between the postage block and SHIP TO), so it may be
+            // split into several blocks. Join neighbouring blocks into the biggest group that still fits on a
+            // 4×6 label; only fall back to the single best block if nothing fits.
+            fun union(g: List<Box>) = Box(g.minOf { it.l }, g.minOf { it.t }, g.maxOf { it.r }, g.maxOf { it.b })
+            val groups = boxes.indices.flatMap { i -> (i until boxes.size).map { j -> union(boxes.subList(i, j + 1)) } }
+            val fits = groups.filter { g ->
+                val longIn = maxOf(g.w, g.h).toFloat() / dpi; val shortIn = minOf(g.w, g.h).toFloat() / dpi
+                longIn <= 6.6f && shortIn <= 4.6f && longIn >= 2.5f
+            }
+            val best = fits.maxByOrNull { it.w.toLong() * it.h } ?: boxes.maxByOrNull { b ->
                 val ratio = maxOf(b.w, b.h).toFloat() / maxOf(1, minOf(b.w, b.h))
                 b.w.toFloat() * b.h * (if (ratio in 1.2f..1.9f) 1.6f else 1f)
             } ?: return src
