@@ -171,43 +171,46 @@ object InvoiceMail {
             .getOrElse { store.getFolder("INBOX").also { it.open(Folder.READ_ONLY) } }
 
     /** Vinted emails: their format varies, so the AI reads them. */
+    /**
+     * Vinted's label emails: subject "<item> shipping label – use by …", the label PDF attached,
+     * and a tracking code in the body. Vinted hides the buyer's name, so the tracking code is shown instead.
+     */
     private fun vintedSales(ctx: Context, since: java.util.Date): List<SaleMail> {
         val s = Store.get(ctx)
-        val vintedFiles = mutableListOf<ByteArray?>(); val vintedLinks = mutableListOf<String>()
-        if (!configured2(s) || !Gemini.configured(s)) return emptyList()
+        if (!configured2(s)) return emptyList()
         val store = connect(s.str(K_ADDRESS2), s.str(K_PASSWORD2))
-        val texts = try {
+        val out = mutableListOf<SaleMail>()
+        try {
             val folder = openAll(store)
             val found = folder.search(AndTerm(FromStringTerm("vinted"), ReceivedDateTerm(ComparisonTerm.GE, since)))
-            val t = found.sortedByDescending { it.receivedDate }.take(12).mapNotNull { m ->
+            for (m in found.sortedByDescending { it.receivedDate }.take(25)) {
+                val subject = m.subject.orEmpty()
+                val title = Regex("^(.+?)\\s+shipping label", RegexOption.IGNORE_CASE).find(subject)?.groupValues?.get(1)?.trim() ?: continue
                 runCatching {
-                    val body = bodyText(m)
+                    val body = bodyText(m).replace(Regex("<[^>]+>"), " ")
+                    val item = Regex("Item:\\s*(.+)").find(body)?.groupValues?.get(1)?.trim()?.takeIf { it.length > 3 } ?: title
+                    val tracking = Regex("Tracking code:\\s*([A-Z0-9]{8,})").find(body)?.groupValues?.get(1).orEmpty()
                     val files = mutableListOf<Pair<String, ByteArray>>(); runCatching { pdfs(m, files) }
-                    vintedFiles += files.firstOrNull()?.second
-                    vintedLinks += Regex("https?://[^\\s\"'<>)]+", RegexOption.IGNORE_CASE).findAll(body).map { it.value }
-                        .firstOrNull { Regex("label|shipping|print", RegexOption.IGNORE_CASE).containsMatchIn(it) }.orEmpty()
-                    "SUBJECT: ${m.subject}\n" + body.replace(Regex("<[^>]+>"), " ").replace(Regex("https?://\\S+"), "").replace(Regex("[ \\t]+"), " ").take(2500)
-                }.getOrNull()
+                    out += SaleMail("Vinted", "", item, "Vinted buyer", if (tracking.isNotBlank()) "tracking $tracking" else "", "", files.firstOrNull()?.second)
+                }
             }
-            folder.close(false); t
+            folder.close(false)
         } finally { runCatching { store.close() } }
-        if (texts.isEmpty()) return emptyList()
-        val prompt = """
-            These are emails from Vinted to a seller. For each one that is about an item the seller SOLD and needs to ship
-            (sale / shipping label / time to ship), give the item title and who it ships to. Skip anything else.
-            Return ONLY JSON: {"sales":[{"email":email number,"title":"item title","buyer":"buyer's name or username","place":"City, ST zip"}]}
-
-        """.trimIndent() + texts.mapIndexed { i, t -> "=== EMAIL ${i + 1} ===\n$t" }.joinToString("\n\n")
-        val out = Gemini.generate(s, org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)), json = true, maxTokens = 1500, lite = true)
-        val a = runCatching { org.json.JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)).optJSONArray("sales") }.getOrNull() ?: return emptyList()
-        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
-            val i = it.optInt("email", 0) - 1
-            SaleMail("Vinted", "", it.optString("title"), it.optString("buyer"), it.optString("place"),
-                vintedLinks.getOrNull(i).orEmpty(), vintedFiles.getOrNull(i))
-        }
+        ActivityLog.add("check", "Vinted emails: found ${out.size} shipping label(s)")
+        return out
     }
 
     private fun norm(x: String) = x.lowercase().replace(Regex("[^a-z0-9]"), "")
+
+    /** Same item? Same start of the title, or most of the words of one title in the other. */
+    private fun similar(a0: String, b0: String): Boolean {
+        if (sameTitle(a0, b0)) return true
+        fun words(x: String) = x.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 && it !in setOf("the", "and", "ver", "figure", "size") }.toSet()
+        val a = words(a0); val b = words(b0)
+        if (a.isEmpty() || b.isEmpty()) return false
+        val small = if (a.size <= b.size) a else b; val big = if (small === a) b else a
+        return small.size >= 2 && small.count { it in big } >= maxOf(2, (small.size * 0.6).toInt())
+    }
     private fun sameTitle(a0: String, b0: String): Boolean {
         val a = norm(a0).take(24); val b = norm(b0)
         return a.length >= 6 && (b.contains(a) || a.contains(b.take(24)))
@@ -273,10 +276,7 @@ object InvoiceMail {
                 val item = s.get(t.itemId)
                 val mine = mails.filter { it.platform == t.platform && it !in used }
                 val hit = mine.firstOrNull { it.listingId.isNotBlank() && item?.listing(Platform.MERCARI)?.listingId?.let { id -> id.isNotBlank() && it.listingId.contains(id.removePrefix("m")) } == true }
-                    ?: mine.firstOrNull { m ->
-                        val a = norm(m.title).take(24); val b = norm(item?.title ?: t.name)
-                        a.length >= 6 && (b.contains(a) || a.contains(b.take(24)))
-                    }
+                    ?: mine.firstOrNull { m -> similar(m.title, item?.title ?: t.name) || similar(m.title, t.name) }
                     ?: continue
                 used += hit
                 Shipping.update(s, t.soldAt, t.itemId) {
