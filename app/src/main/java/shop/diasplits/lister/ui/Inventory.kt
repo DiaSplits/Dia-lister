@@ -448,57 +448,6 @@ fun InventoryScreen(
                 }
             }
 
-            // One-time fix for the Depop glitch (unsold listings marked sold).
-            item {
-                var suspects by remember { mutableStateOf(SyncEngine.suspectDepopSales(ctx)) }
-                if (suspects.isNotEmpty()) {
-                    var keep by remember(suspects) { mutableStateOf(DepopFixState.keep ?: setOf()) } // ones that really sold
-                    var fixing by remember { mutableStateOf<String?>(null) }
-                    var checkMsg by remember { mutableStateOf(DepopFixState.msg) }
-                    // Pre-untick the ones that are really on the Sold items page (once; at most ~40 seconds).
-                    androidx.compose.runtime.LaunchedEffect(Unit) {
-                        if (DepopFixState.keep != null) return@LaunchedEffect
-                        checkMsg = "Checking your Depop Sold items…"
-                        val page = kotlinx.coroutines.withTimeoutOrNull(40_000) { runCatching { shop.diasplits.lister.Marketplaces.depopSoldPage(ctx) }.getOrNull() }
-                        if (page != null) {
-                            keep = suspects.filter { e -> SyncEngine.soldElsewhere(ctx, e.itemId) == null && store.get(e.itemId)?.let { page.has(it) } == true }.map { it.itemId }.toSet()
-                            checkMsg = if (keep.isEmpty()) "None of these are on your Depop Sold items page." else "Unticked ${keep.size} that are on your Sold items page."
-                        } else checkMsg = "Couldn't open your Depop Sold items page — untick any that really sold."
-                        DepopFixState.keep = keep; DepopFixState.msg = checkMsg
-                    }
-                    Surface(color = Color(0xFFFFF3CD), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("⚠️ Fix Depop mix-up", style = MaterialTheme.typography.titleMedium)
-                            Text("These Depop sales were recorded tonight. Only items on your Depop Sold items page really sold — those are unticked already. Tap Undo for the rest: they go back in stock, off To ship, and back up on your website.",
-                                style = MaterialTheme.typography.bodySmall)
-                            suspects.forEach { e ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    androidx.compose.material3.Checkbox(checked = e.itemId !in keep, onCheckedChange = { c -> keep = if (c) keep - e.itemId else keep + e.itemId })
-                                    val other = remember(e.itemId) { SyncEngine.soldElsewhere(ctx, e.itemId) }
-                                    Text(e.title.take(60) + (other?.let { "\n(sold on $it — only the extra Depop record is removed; stays sold)" } ?: ""),
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            checkMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
-                            Button(enabled = fixing == null, onClick = {
-                                fixing = "Undoing…"
-                                scope.launch {
-                                    var n = 0
-                                    for (e in suspects) if (e.itemId !in keep) {
-                                        if (SyncEngine.soldElsewhere(ctx, e.itemId) != null) runCatching { SyncEngine.dropExtraDepop(ctx, e.itemId) }
-                                        else runCatching { SyncEngine.undoSale(ctx, e.itemId) }
-                                        n++
-                                    }
-                                    store.setBool("depop_glitch_fixed2", true)
-                                    shipMsg = "Undid $n wrong Depop sale(s). Check Mercari/Vinted for any that say Relist."
-                                    suspects = emptyList(); fixing = null
-                                }
-                            }) { Text(fixing ?: "Undo ${suspects.size - keep.size} wrong sale(s)") }
-                        }
-                    }
-                }
-            }
-
             // Shows & events
             item {
                 val es = remember { shop.diasplits.lister.EventStore.get(ctx) }
@@ -681,4 +630,3 @@ fun StatusPill(p: Platform, l: PlatformListing, relist: Boolean = false) {
 
 
 /** Remembers the Depop Sold items check while you scroll, so it only runs once. */
-private object DepopFixState { var keep: Set<String>? = null; var msg: String? = null }

@@ -54,13 +54,20 @@ class MainActivity : ComponentActivity() {
         runCatching { Labels.cleanup(this) }
         Offline.watch(this)
         DiaLook.night = Store.get(this).bool(K.NIGHT_MODE, false)
-        runCatching { KnownCosts.apply(this) }
-        runCatching { Suppliers.applyKnown(this) }
-        // After an update, forget AI "used up" marks (older versions could mark them by mistake).
+        // Once per new version, off the main thread: forget AI "used up" marks and fill in hand-worked costs.
         runCatching {
             val st = Store.get(this)
             @Suppress("DEPRECATION") val v = packageManager.getPackageInfo(packageName, 0).versionCode.toLong()
-            if (st.long("last_version", 0) != v) { Gemini.clearUsedUp(st); st.setLong("last_version", v) }
+            val newVersion = st.long("last_version", 0) != v
+            if (newVersion) st.setLong("last_version", v)
+            val app = applicationContext
+            Thread {
+                runCatching { KnownCosts.apply(app) } // costs for listings that don't have one yet
+                if (newVersion) {
+                    runCatching { Gemini.clearUsedUp(st) }
+                    runCatching { Suppliers.applyKnown(app) }
+                }
+            }.start()
         }
         handle(intent)
         setContent {

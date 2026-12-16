@@ -57,12 +57,6 @@ object Ledger {
         _entries.value = _entries.value - last; save(); return last
     }
 
-    /** Removes the newest sale of an item on one channel only (a duplicate record). */
-    @Synchronized fun removeLatestOn(ctx: Context, itemId: String, channel: String): LedgerEntry? {
-        val last = load(ctx).filter { it.itemId == itemId && it.channel == channel }.maxByOrNull { it.time } ?: return null
-        _entries.value = _entries.value - last; save(); return last
-    }
-
     /** First run: market sales from your shows, plus the last online sale of each sold listing. */
     private fun backfill(ctx: Context) {
         val items = Store.get(ctx).items.value.associateBy { it.id }

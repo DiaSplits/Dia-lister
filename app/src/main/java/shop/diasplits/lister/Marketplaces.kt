@@ -183,6 +183,20 @@ object Marketplaces {
         return SoldCheck.UNKNOWN
     }
 
+    /** Listings whose page couldn't be read in the hidden browser lately: don't spend ~20 s on them every check. */
+    private val slowFailed = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private suspend fun pageHtml(ctx: Context, url: String): String? {
+        val last = slowFailed[url]
+        if (last != null && System.currentTimeMillis() - last < 6L * 3600_000) return null
+        return PageReader.html(ctx, url).also { if (it == null) slowFailed[url] = System.currentTimeMillis() else slowFailed.remove(url) }
+    }
+
+    /** A page that opened but still didn't say sold or for sale counts as unreadable too. */
+    private fun slow(url: String, r: SoldCheck?): SoldCheck {
+        if (r == null || r == SoldCheck.UNKNOWN) slowFailed[url] = System.currentTimeMillis()
+        return r ?: SoldCheck.UNKNOWN
+    }
+
     suspend fun checkSold(ctx: Context, p: Platform, l: PlatformListing): SoldCheck {
         val id = l.listingId.ifBlank { parseListing(p, l.url) ?: return SoldCheck.UNKNOWN }
         val url = canonicalUrl(p, id)
@@ -191,7 +205,7 @@ object Marketplaces {
                 val (code, html) = runCatching { get(url, p.home) }.getOrDefault(0 to "")
                 val quick = if (code in 200..299) mercariStatus(html, id) else SoldCheck.UNKNOWN
                 if (quick != SoldCheck.UNKNOWN) quick
-                else PageReader.html(ctx, url)?.let { mercariStatus(it, id) } ?: SoldCheck.UNKNOWN
+                else slow(url, pageHtml(ctx, url)?.let { mercariStatus(it, id) })
             }
             Platform.DEPOP -> {
                 val api = depopApi(id)
@@ -199,7 +213,7 @@ object Marketplaces {
                 val (code, html) = runCatching { get(url, p.home) }.getOrDefault(0 to "")
                 val quick = if (code in 200..299) depopStatus(html, id) else SoldCheck.UNKNOWN
                 if (quick != SoldCheck.UNKNOWN) quick
-                else PageReader.html(ctx, url)?.let { depopStatus(it, id) } ?: SoldCheck.UNKNOWN
+                else slow(url, pageHtml(ctx, url)?.let { depopStatus(it, id) })
             }
             Platform.VINTED -> {
                 val (code, body) = runCatching { get("https://www.vinted.com/api/v2/items/$id", p.home, "application/json") }.getOrDefault(0 to "")
@@ -209,7 +223,7 @@ object Marketplaces {
                         return if (item.optBoolean("is_closed") || item.optBoolean("is_sold")) SoldCheck.SOLD else SoldCheck.ACTIVE
                     }
                 }
-                val html = PageReader.html(ctx, url) ?: return SoldCheck.UNKNOWN
+                val html = pageHtml(ctx, url) ?: return SoldCheck.UNKNOWN
                 when (near(html, id, Regex("\"(?:is_closed|isClosed|is_sold)\"\\s*:\\s*(true|false)"))) {
                     "true" -> SoldCheck.SOLD
                     "false" -> SoldCheck.ACTIVE

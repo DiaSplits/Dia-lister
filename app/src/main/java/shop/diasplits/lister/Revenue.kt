@@ -146,8 +146,6 @@ object Revenue {
     private val PAGES = mapOf(
         // Sold-but-not-paid list, then the balance dashboard (the pages you use).
         Platform.MERCARI to listOf("https://www.mercari.com/mypage/listings/in_progress/?page=1", "https://www.mercari.com/us/selling/dashboard/"),
-        // Selling hub, then the Payments / Depop Balance pages (the wallet is the only "ready" money).
-        Platform.DEPOP to listOf("https://www.depop.com/sellinghub/", "https://www.depop.com/sellinghub/payments/", "https://www.depop.com/settings/balance/"),
     )
 
     /** Vinted's website doesn't work well on phones, so ask Vinted's own system (with your login) instead. */
@@ -192,14 +190,8 @@ object Revenue {
             MoneySale(item?.title ?: t.name, fmt.format(java.util.Date(t.soldAt)), price, if (price > 0 && net > 0) price - net else -1, net,
                 if (t.shipped) "pending" else "to_ship", if (mail != null) "" else "est. after fees")
         }
-        // Ready: only your Depop Balance, if a balance page shows it.
-        var available = 0L
-        for (u in listOf("https://www.depop.com/sellinghub/payments/", "https://www.depop.com/settings/balance/")) {
-            val raw = PageReader.evalAsync(ctx, u, TEXT_JS, timeoutMs = 25_000) ?: continue
-            val text = runCatching { JSONObject(raw).optString("text") }.getOrDefault("")
-            val hit = Regex("(?:depop balance|available(?: balance| to withdraw)?|withdraw(?:able)?|balance)[\\s:]{0,6}-?\\$\\s?([\\d,]+\\.\\d{2})", RegexOption.IGNORE_CASE).find(text)
-            if (hit != null) { available = Math.round((hit.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) * 100); break }
-        }
+        // Ready: Depop's website doesn't show your Depop Balance, and you withdraw it yourself, so it counts as $0.
+        val available = 0L
         val pending = sales.filter { it.netCents > 0 }.sumOf { it.netCents }
         ActivityLog.add("check", "Depop money: ${sales.size} Depop sale(s) from To ship in the last 2 weeks (${sales.count { it.availableOn.isEmpty() }} exact from emails)")
         return PlatformMoney("Depop", pending, available, sales, now, "From your To ship list: Depop sales from the last 2 weeks.")
@@ -210,7 +202,8 @@ object Revenue {
         if (!s.bool(K.connected(p), false)) return
         if (p == Platform.DEPOP) {
             val exact = runCatching { depopExact(ctx) }.onFailure { ActivityLog.add("error", "Depop money: ${it.message}") }.getOrNull()
-            if (exact != null) { put(ctx, exact); return }
+            put(ctx, exact ?: PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Couldn't add up your Depop sales — try again."))
+            return
         }
         val texts = mutableListOf<String>()
         val links = mutableListOf<Pair<String, String>>() // link text → address, to open each sale
@@ -232,6 +225,14 @@ object Revenue {
             return
         }
         if (!Gemini.configured(s)) { put(ctx, PlatformMoney(p.label, -1, -1, emptyList(), System.currentTimeMillis(), "Add a Gemini key to read the amounts.")); return }
+        // Same pages as last time: keep last time's numbers instead of asking the AI again.
+        val hash = texts.joinToString("\n").replace(Regex("\\d+ (?:second|minute|hour)s? ago"), "").hashCode().toString()
+        val prev = _data.value.firstOrNull { it.source == p.label }
+        if (prev != null && prev.pendingCents >= 0 && s.str("money_hash_" + p.name) == hash) {
+            put(ctx, prev.copy(updatedAt = System.currentTimeMillis()))
+            ActivityLog.add("check", "${p.label}: nothing changed since the last check")
+            return
+        }
         val prompt = """
             These are the seller's own ${p.label} account pages or account data (balance / sold items), as plain text or JSON.
             Pull out the seller's money. Only use numbers that are on the pages; use null if something isn't shown.
@@ -286,18 +287,10 @@ object Revenue {
             val pageTotal = c(o.opt("pending_total"))
             // The page's own total wins; if it doesn't show one, add up the sales still in progress.
             val pending = if (pageTotal > 0) pageTotal else fromSales
-            var available = c(o.opt("available_total"))
-            var note = ""
-            if (p == Platform.DEPOP) {
-                // "Ready" on Depop is only your Depop Balance (wallet). Use a number only if the page shows it
-                // right next to "balance" / "available" / "withdraw"; otherwise it's not ready money.
-                val all = texts.joinToString("\n")
-                val shown = Regex("(?:depop balance|available(?: balance| to withdraw)?|withdraw(?:able)?|balance)[\\s:]{0,6}-?\\$\\s?([\\d,]+\\.\\d{2})", RegexOption.IGNORE_CASE)
-                    .findAll(all).map { Math.round((it.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0) * 100) }.toList()
-                if (shown.isEmpty()) { available = 0; note = "Depop Balance not shown on the pages read — counted as \$0 ready." }
-                else if (available !in shown) available = shown.first()
-            }
+            val available = c(o.opt("available_total"))
+            val note = ""
             put(ctx, PlatformMoney(p.label, pending, available, withExact, System.currentTimeMillis(), note))
+            s.setStr("money_hash_" + p.name, hash)
         } catch (e: Exception) {
             val why = e.message?.take(120) ?: e.javaClass.simpleName
             ActivityLog.add("error", "${p.label} money: $why")

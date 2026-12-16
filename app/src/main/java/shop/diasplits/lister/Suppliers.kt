@@ -98,10 +98,12 @@ object Suppliers {
         }
         // Follow the account's own links to won auctions, packages and shipping.
         val links = home.optJSONArray("links") ?: JSONArray()
-        val want = Regex("won|auction/list|myauction|baggage|package|shipment|shipping|purchase|order", RegexOption.IGNORE_CASE)
+        // Only pages with things you've won or bought (not your watchlist or bids still running).
+        val want = Regex("won|successful|baggage|package|shipment|shipping|purchase|myshopping/orders", RegexOption.IGNORE_CASE)
+        val skip = Regex("help|guide|watchlist|/bids(?!/successful)|review", RegexOption.IGNORE_CASE)
         val urls = (0 until links.length()).mapNotNull { links.optJSONObject(it)?.optString("h") }
-            .filter { it.contains("buyee.jp") && want.containsMatchIn(it) && !it.contains("help", true) && !it.contains("guide", true) }
-            .distinct().take(5)
+            .filter { it.contains("buyee.jp") && want.containsMatchIn(it) && !skip.containsMatchIn(it) }
+            .distinct().take(4)
         val texts = mutableListOf("PAGE ${home.optString("url")}\n${home.optString("text")}")
         urls.forEachIndexed { i, u ->
             progress("Reading Buyee (${i + 1} of ${urls.size})…")
@@ -109,6 +111,12 @@ object Suppliers {
         }
         ActivityLog.add("check", "Read ${texts.size} Buyee page(s): " + texts.joinToString { it.lineSequence().first().removePrefix("PAGE ").substringAfter("buyee.jp").take(40) })
         if (!Gemini.configured(s)) throw Exception("Add a Gemini key to read Buyee.")
+        // Nothing changed on Buyee since last time: skip the AI read.
+        val hash = texts.drop(1).joinToString("\n").hashCode().toString()
+        if (s.str("buyee_hash") == hash) {
+            s.setLong("buyee_last_sync", System.currentTimeMillis())
+            return "Buyee: nothing new since the last check.".also { ActivityLog.add("unity", it) }
+        }
         progress("Reading your auctions and packages…")
         val prompt = """
             These are pages from the buyer's own Buyee (Japanese proxy service) account. List every item they won or bought
@@ -161,6 +169,7 @@ object Suppliers {
             l.copy(status = if (l.status == "arrived") "arrived" else n.status, landedCents = n.landedCents, tracking = n.tracking.ifBlank { l.tracking })
         } ?: l }
         applyKnown(ctx)
+        s.setStr("buyee_hash", hash)
         s.setLong("buyee_last_sync", System.currentTimeMillis())
         return ("Buyee: ${lines.size} item(s), ${lines.count { it.status != "arrived" }} still on the way " +
             "(¥1 = $${"%.4f".format(rate)}).").also { ActivityLog.add("unity", it) }
