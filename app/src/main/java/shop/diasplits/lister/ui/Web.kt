@@ -302,7 +302,8 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         addJavascriptInterface(
-                            PhotoBridge(item?.photos ?: emptyList(), onLog = { msg ->
+                            // Depop takes at most 8 photos; the rest would block posting.
+                            PhotoBridge((item?.photos ?: emptyList()).let { ph -> if (p == Platform.DEPOP) ph.take(8) else ph }, onLog = { msg ->
                                 // "Condition set" / "Brand: field not found" -> checklist in the banner
                                 val name = msg.substringBefore(":").substringBefore(" set").substringBefore(" typed").trim()
                                 if (name in listOf("Condition", "Brand", "Package size", "SKU")) fieldStatus[name] = msg.contains(" set") || msg.contains(" typed")
