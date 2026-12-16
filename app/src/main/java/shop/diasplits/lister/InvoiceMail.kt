@@ -99,13 +99,18 @@ object InvoiceMail {
             s.setLong("sale_mail_last", System.currentTimeMillis())
             runCatching { matchSaleEmails(ctx) }.onFailure { ActivityLog.add("error", "Sale emails: ${it.message}") }
         }
+        // Shipped orders waiting to arrive: look for "delivered" emails every 2 hours.
+        if (Delivery.waiting(s).isNotEmpty() && System.currentTimeMillis() - s.long("delivered_mail_last", 0) > 2L * 3600_000) {
+            s.setLong("delivered_mail_last", System.currentTimeMillis())
+            runCatching { Delivery.checkEmails(ctx) }.onFailure { ActivityLog.add("error", "Delivered emails: ${it.message}") }
+        }
         if (System.currentTimeMillis() - s.long(K_LAST, 0) < 6L * 3600_000) return
         runCatching { check(ctx) }.onFailure { ActivityLog.add("error", "Invoice emails: ${it.message}") }
     }
 
-    private fun connect(s: Store): javax.mail.Store = connect(address(s), s.str(K_PASSWORD))
+    internal fun connect(s: Store): javax.mail.Store = connect(address(s), s.str(K_PASSWORD))
 
-    private fun connect(address: String, password: String): javax.mail.Store {
+    internal fun connect(address: String, password: String): javax.mail.Store {
         val props = Properties().apply {
             put("mail.store.protocol", "imaps"); put("mail.imaps.host", "imap.gmail.com"); put("mail.imaps.port", "993")
             put("mail.imaps.ssl.enable", "true"); put("mail.imaps.connectiontimeout", "20000"); put("mail.imaps.timeout", "60000")
@@ -116,7 +121,7 @@ object InvoiceMail {
         return store
     }
 
-    private fun bodyText(p: Part): String = when {
+    internal fun bodyText(p: Part): String = when {
         p.isMimeType("text/plain") -> p.content.toString()
         p.isMimeType("multipart/*") -> {
             val mp = p.content as Multipart
@@ -166,7 +171,7 @@ object InvoiceMail {
         }
     }
 
-    private fun openAll(store: javax.mail.Store): Folder =
+    internal fun openAll(store: javax.mail.Store): Folder =
         runCatching { store.getFolder("[Gmail]/All Mail").also { it.open(Folder.READ_ONLY) } }
             .getOrElse { store.getFolder("INBOX").also { it.open(Folder.READ_ONLY) } }
 
@@ -203,7 +208,7 @@ object InvoiceMail {
     private fun norm(x: String) = x.lowercase().replace(Regex("[^a-z0-9]"), "")
 
     /** Same item? Same start of the title, or most of the words of one title in the other. */
-    private fun similar(a0: String, b0: String): Boolean {
+    internal fun similar(a0: String, b0: String): Boolean {
         if (sameTitle(a0, b0)) return true
         fun words(x: String) = x.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 && it !in setOf("the", "and", "ver", "figure", "size") }.toSet()
         val a = words(a0); val b = words(b0)

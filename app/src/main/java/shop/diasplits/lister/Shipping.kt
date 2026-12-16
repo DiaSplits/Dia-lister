@@ -25,10 +25,12 @@ data class ShipTask(
     val labelUrl: String = "",
     /** The other items in the same package (Mercari bundles). */
     val alsoItems: List<String> = emptyList(),
+    /** When the platform said it arrived (0 = not yet). */
+    val delivered: Long = 0,
 ) {
     fun toJson(): JSONObject = JSONObject().put("itemId", itemId).put("name", name).put("platform", platform)
         .put("soldAt", soldAt).put("shipBy", shipBy).put("box", box).put("units", units)
-        .put("packed", packed).put("shipped", shipped).put("reminded", reminded).put("buyer", buyer).put("place", place).put("labelUrl", labelUrl).put("alsoItems", org.json.JSONArray(alsoItems))
+        .put("packed", packed).put("shipped", shipped).put("reminded", reminded).put("buyer", buyer).put("place", place).put("labelUrl", labelUrl).put("alsoItems", org.json.JSONArray(alsoItems)).put("delivered", delivered)
 
     companion object {
         fun fromJson(o: JSONObject) = ShipTask(
@@ -36,6 +38,7 @@ data class ShipTask(
             o.optString("box"), o.optInt("units", 1), o.optBoolean("packed"), o.optBoolean("shipped"), o.optBoolean("reminded"),
             o.optString("buyer"), o.optString("place"), o.optString("labelUrl"),
             o.optJSONArray("alsoItems")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            o.optLong("delivered"),
         )
     }
 }

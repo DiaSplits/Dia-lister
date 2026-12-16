@@ -29,6 +29,16 @@ class SaleListener : NotificationListenerService() {
         val ex = sbn.notification?.extras ?: return
         val text = listOf("android.title", "android.text", "android.bigText", "android.subText")
             .joinToString(" ") { ex.getCharSequence(it)?.toString().orEmpty() }
+        // "Your order was delivered": celebrate it (you get paid once it arrives).
+        if (Regex("deliver|has arrived|package arrived", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+            val dkey = "d" + sbn.packageName + sbn.postTime
+            if (dkey !in seen) {
+                seen += dkey; if (seen.size > 50) seen.removeAt(0)
+                val app = appName(sbn.packageName)
+                scope.launch { runCatching { Delivery.fromNotification(applicationContext, app, text) } }
+            }
+            return
+        }
         if (!SOLD.containsMatchIn(text)) return
         val key = sbn.packageName + sbn.postTime
         if (key in seen) return

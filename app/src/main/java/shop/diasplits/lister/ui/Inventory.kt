@@ -176,6 +176,11 @@ fun InventoryScreen(
                 got.onSuccess { n -> if (n > 0) lastMsg += " · Updated $n to ship from your sale emails." }
                     .onFailure { lastMsg += " · Labels: ${it.message}" }
                 store.setLong("sale_mail_last", System.currentTimeMillis())
+                // Anything delivered? (Pop-up with a cha-ching.) At most every 30 minutes from refresh.
+                if (System.currentTimeMillis() - store.long("delivered_mail_last", 0) > 30L * 60_000) {
+                    store.setLong("delivered_mail_last", System.currentTimeMillis())
+                    withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Delivery.checkEmails(ctx) } }
+                }
             }
             val found = upd.await()
             update = found

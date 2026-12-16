@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.foundation.layout.Box {
                     AppRoot(deepLink, openIncoming)
                     shop.diasplits.lister.ui.CelebrationOverlay()
+                    shop.diasplits.lister.ui.DeliveredPopup()
                 }
             }
         }
