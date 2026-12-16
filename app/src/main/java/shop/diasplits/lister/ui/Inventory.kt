@@ -372,13 +372,23 @@ fun InventoryScreen(
                             val hoursLeft = ((t.shipBy - System.currentTimeMillis()) / 3_600_000L)
                             var rowMenu by remember(t.soldAt, t.itemId) { mutableStateOf(false) }
                             val photo = store.get(t.itemId)?.photos?.firstOrNull()
+                            val morePhotos = t.alsoItems.mapNotNull { id -> store.get(id)?.photos?.firstOrNull()?.let { id to it } }
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.Top) {
                                     if (photo != null) {
-                                        AsyncImage(
-                                            model = java.io.File(photo), contentDescription = null, contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = store.get(t.itemId) != null) { onOpen(t.itemId) },
-                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            AsyncImage(
+                                                model = java.io.File(photo), contentDescription = null, contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = store.get(t.itemId) != null) { onOpen(t.itemId) },
+                                            )
+                                            // Bundles: the other items in the box.
+                                            morePhotos.forEach { (id, p2) ->
+                                                AsyncImage(
+                                                    model = java.io.File(p2), contentDescription = null, contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).clickable { onOpen(id) },
+                                                )
+                                            }
+                                        }
                                         Spacer(Modifier.width(10.dp))
                                     }
                                     Column(Modifier.weight(1f).clickable(enabled = store.get(t.itemId) != null) { onOpen(t.itemId) }) {

@@ -23,16 +23,19 @@ data class ShipTask(
     val place: String = "",
     /** Link to the prepaid label from the sale email (a PDF, or a page to print). */
     val labelUrl: String = "",
+    /** The other items in the same package (Mercari bundles). */
+    val alsoItems: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject().put("itemId", itemId).put("name", name).put("platform", platform)
         .put("soldAt", soldAt).put("shipBy", shipBy).put("box", box).put("units", units)
-        .put("packed", packed).put("shipped", shipped).put("reminded", reminded).put("buyer", buyer).put("place", place).put("labelUrl", labelUrl)
+        .put("packed", packed).put("shipped", shipped).put("reminded", reminded).put("buyer", buyer).put("place", place).put("labelUrl", labelUrl).put("alsoItems", org.json.JSONArray(alsoItems))
 
     companion object {
         fun fromJson(o: JSONObject) = ShipTask(
             o.optString("itemId"), o.optString("name"), o.optString("platform"), o.optLong("soldAt"), o.optLong("shipBy"),
             o.optString("box"), o.optInt("units", 1), o.optBoolean("packed"), o.optBoolean("shipped"), o.optBoolean("reminded"),
             o.optString("buyer"), o.optString("place"), o.optString("labelUrl"),
+            o.optJSONArray("alsoItems")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         )
     }
 }
@@ -56,6 +59,13 @@ object Shipping {
                 fun bad(x: String) = x.trim().equals("unknown", true) || x.contains("Unknown · Unknown")
                 if (bad(t.buyer) || bad(t.place)) t.copy(buyer = "", place = "", labelUrl = if (t.platform == "Vinted") "" else t.labelUrl)
                 else if (t.platform == "Vinted" && Regex("^tracking [A-Z0-9]{8,}S$").matches(t.place)) t.copy(place = t.place.dropLast(1)) // read "Shipping" into it
+                else if (t.name.startsWith("Bundle (") && t.alsoItems.isEmpty()) {
+                    // Bundles made before photos were kept: find the other items from the names.
+                    val parts = t.name.substringAfter("): ").split(" + ").map { it.trim() }
+                    val others = parts.drop(1).mapNotNull { n -> s.items.value.firstOrNull { it.id != t.itemId && (it.tagName == n || it.title.take(30) == n) }?.id }
+                    val first = s.get(t.itemId)
+                    t.copy(alsoItems = others, box = if (first != null) suggestBox(s, first, parts.size) else t.box)
+                }
                 else t
             }
             loaded = true
@@ -84,7 +94,8 @@ object Shipping {
         val small = Regex("keychain|key chain|acrylic|stand|pin\\b|badge|button|charm|strap|sticker|card|photocard|clear file|coaster")
         val big = Regex("1/[4-7]\\b|scale|large|big|jumbo|plush|pop up parade xl|statue|ichiban kuji a prize|last one")
         return when {
-            units >= 2 -> pick("15x9x9", "11x7x7")
+            units == 2 -> pick("11x7x7", "15x9x9")
+            units >= 3 -> pick("15x9x9", "11x7x7")
             small.containsMatchIn(t) -> pick("Bubble mailer", "7x7x7")
             big.containsMatchIn(t) -> pick("15x9x9", "11x7x7")
             Regex("figure|prize|nendoroid|figma|statue|sofvi|banpresto|taito|sega|furyu|good smile").containsMatchIn(t) -> pick("10x6x6", "11x7x7")
@@ -104,11 +115,12 @@ object Shipping {
     }
 
     /** A sale of something that isn't a listing in the app (found in a sale email). */
-    fun addExternal(s: Store, id: String, name: String, platform: String, buyer: String, place: String, labelUrl: String) {
+    fun addExternal(s: Store, id: String, name: String, platform: String, buyer: String, place: String, labelUrl: String,
+                    alsoItems: List<String> = emptyList(), box: String = "") {
         val now = System.currentTimeMillis()
         save(s, load(s) + ShipTask(
             itemId = id, name = name, platform = platform, soldAt = now, shipBy = now + SHIP_WITHIN,
-            box = boxes(s).firstOrNull().orEmpty(), buyer = buyer, place = place, labelUrl = labelUrl,
+            box = box.ifBlank { boxes(s).firstOrNull().orEmpty() }, buyer = buyer, place = place, labelUrl = labelUrl, alsoItems = alsoItems,
         ))
     }
 

@@ -105,7 +105,8 @@ object Bundles {
         fresh.forEach { Shipping.remove(s, it.soldAt, it.itemId) }
         Shipping.remove(s, ext.soldAt, ext.itemId)
         val name = "Bundle (${matched.size}): " + matched.joinToString(" + ") { it.tagName.ifBlank { it.title.take(30) } }
-        Shipping.addExternal(s, matched.first().id, name.take(120), "Mercari", ext.buyer, ext.place, ext.labelUrl)
+        Shipping.addExternal(s, matched.first().id, name.take(120), "Mercari", ext.buyer, ext.place, ext.labelUrl,
+            alsoItems = matched.drop(1).map { it.id }, box = Shipping.suggestBox(s, matched.first(), matched.size))
         val msg = "Mercari bundle: marked ${matched.size} of ${names.size} item(s) sold — " + matched.joinToString(", ") { it.title.take(30) } +
             if (matched.size < names.size) ". Not found in the app: " + names.filter { n -> matched.none { score(n, it.title) >= 0.6 } }.joinToString(", ") { it.take(30) } else ""
         ActivityLog.add("sale", msg)
