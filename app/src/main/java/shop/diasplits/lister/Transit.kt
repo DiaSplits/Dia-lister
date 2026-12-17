@@ -59,12 +59,18 @@ object Transit {
     /** Which To ship package a message is about: bundle buyer, item title, tracking code, @buyer, then the body. */
     private fun find(s: Store, w: List<ShipTask>, subject: String, body: String): ShipTask? {
         fun named(t: ShipTask) = s.get(t.itemId)?.title ?: t.name
+        // Several sales of the same item (multi-stock): the oldest one is the one you'd ship first.
+        fun one(c: List<ShipTask>): ShipTask? = when {
+            c.size == 1 -> c[0]
+            c.size > 1 && c.map { it.itemId }.distinct().size == 1 -> c.minByOrNull { it.soldAt }
+            else -> null
+        }
         val title = subject.substringAfter(":", "").trim()
         val text = "$subject $body"
         return (if (title.startsWith("Bundle for", true))
             w.firstOrNull { it.name.startsWith("Bundle") && it.buyer.isNotBlank() && title.contains(it.buyer.substringBefore(" (").trim(), true) }
         else null)
-            ?: title.takeIf { it.isNotBlank() }?.let { tt -> w.filter { InvoiceMail.similar(tt, named(it)) }.singleOrNull() }
+            ?: title.takeIf { it.isNotBlank() }?.let { tt -> one(w.filter { InvoiceMail.similar(tt, named(it)) }) }
             ?: w.firstOrNull { t -> t.place.startsWith("tracking ") && text.contains(t.place.removePrefix("tracking ").trim()) }
             ?: Regex("@([A-Za-z0-9_.\\-]+)").findAll(text).map { it.groupValues[1].lowercase().trimEnd('.') }
                 .firstNotNullOfOrNull { h -> w.firstOrNull { it.buyer.lowercase().contains("@$h") } }
@@ -72,9 +78,9 @@ object Transit {
             ?: Regex("\\bfor\\s+(.{4,80})$").find(text.trim())?.groupValues?.get(1)?.let { tail ->
                 fun n(x: String) = x.lowercase().replace(Regex("[^a-z0-9]"), "")
                 val k = n(tail).take(30)
-                if (k.length < 4) null else w.filter { n(named(it)).startsWith(k) || n(it.name).startsWith(k) || n(named(it)).contains(k) }.singleOrNull()
+                if (k.length < 4) null else one(w.filter { n(named(it)).startsWith(k) || n(it.name).startsWith(k) || n(named(it)).contains(k) })
             }
-            ?: w.filter { text.isNotBlank() && InvoiceMail.similar(named(it), text.take(3000)) }.singleOrNull()
+            ?: one(w.filter { text.isNotBlank() && InvoiceMail.similar(named(it), text.take(3000)) })
     }
 
     /** An app notification said a package is on its way: find which order. */
