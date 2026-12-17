@@ -68,6 +68,12 @@ object Transit {
             ?: w.firstOrNull { t -> t.place.startsWith("tracking ") && text.contains(t.place.removePrefix("tracking ").trim()) }
             ?: Regex("@([A-Za-z0-9_.\\-]+)").findAll(text).map { it.groupValues[1].lowercase().trimEnd('.') }
                 .firstNotNullOfOrNull { h -> w.firstOrNull { it.buyer.lowercase().contains("@$h") } }
+            // Vinted: "…on its way to the buyer! Estimated delivery is … for <item>"
+            ?: Regex("\\bfor\\s+(.{4,80})$").find(text.trim())?.groupValues?.get(1)?.let { tail ->
+                fun n(x: String) = x.lowercase().replace(Regex("[^a-z0-9]"), "")
+                val k = n(tail).take(30)
+                if (k.length < 4) null else w.filter { n(named(it)).startsWith(k) || n(it.name).startsWith(k) || n(named(it)).contains(k) }.singleOrNull()
+            }
             ?: w.filter { text.isNotBlank() && InvoiceMail.similar(named(it), text.take(3000)) }.singleOrNull()
     }
 
