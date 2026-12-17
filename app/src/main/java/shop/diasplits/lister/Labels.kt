@@ -20,7 +20,42 @@ object Labels {
     fun fileFor(ctx: Context, t: ShipTask) = File(dir(ctx), "label-${t.platform}-${t.soldAt}.pdf")
 
     /** Saves a PDF that came attached to an email. */
-    fun save(ctx: Context, t: ShipTask, bytes: ByteArray): File = fileFor(ctx, t).also { it.writeBytes(bytes) }
+    fun save(ctx: Context, t: ShipTask, bytes: ByteArray): File { clear(ctx, t); return fileFor(ctx, t).also { it.writeBytes(bytes) } }
+
+    /** Deletes a package's saved label (and its 4×6 copy). */
+    fun clear(ctx: Context, t: ShipTask) {
+        val stem = fileFor(ctx, t).nameWithoutExtension
+        dir(ctx).listFiles()?.filter { it.name.startsWith(stem) }?.forEach { it.delete() }
+    }
+
+    /**
+     * A label you picked yourself (the PDF from the marketplace's Download button, or a photo/screenshot of it).
+     * Photos are put on a 4×6 page so they print the same way.
+     */
+    fun attach(ctx: Context, t: ShipTask, uri: android.net.Uri): File {
+        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("Couldn't open that file.")
+        if (bytes.size > 4 && String(bytes, 0, 4) == "%PDF") return save(ctx, t, bytes)
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: throw Exception("Pick a PDF or a picture of the label.")
+        val doc = android.graphics.pdf.PdfDocument()
+        try {
+            val pw = 288; val ph = 432 // 4×6 in points
+            val page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(pw, ph, 1).create())
+            val landscape = bmp.width > bmp.height
+            val c = page.canvas
+            c.drawColor(android.graphics.Color.WHITE)
+            c.save()
+            if (landscape) { c.translate(pw.toFloat(), 0f); c.rotate(90f) }
+            val boxW = if (landscape) ph else pw; val boxH = if (landscape) pw else ph
+            val scale = minOf(boxW.toFloat() / bmp.width, boxH.toFloat() / bmp.height)
+            val w = bmp.width * scale; val h = bmp.height * scale
+            val l = (boxW - w) / 2; val top = (boxH - h) / 2
+            c.drawBitmap(bmp, null, android.graphics.RectF(l, top, l + w, top + h), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            c.restore()
+            doc.finishPage(page)
+            val out = java.io.ByteArrayOutputStream(); doc.writeTo(out)
+            return save(ctx, t, out.toByteArray())
+        } finally { doc.close() }
+    }
 
     /**
      * Downloads the label (following the email's tracking redirects, with your marketplace logins' cookies).

@@ -121,6 +121,22 @@ fun InventoryScreen(
     var shipMsg by remember { mutableStateOf<String?>(null) }
     var labelPage by remember { mutableStateOf<shop.diasplits.lister.ShipTask?>(null) }
     labelPage?.let { LabelPageDialog(it) { labelPage = null } }
+    // "Attach the right label": a PDF from the marketplace's Download button, or a picture of the label.
+    var attachFor by remember { mutableStateOf<shop.diasplits.lister.ShipTask?>(null) }
+    val attachLabel = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        val t = attachFor; attachFor = null
+        if (uri != null && t != null) scope.launch {
+            shipMsg = withContext(Dispatchers.IO) {
+                runCatching {
+                    shop.diasplits.lister.Labels.attach(ctx, t, uri)
+                    shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) {
+                        it.copy(buyer = it.buyer.ifBlank { "${t.platform} buyer" }, place = "label added by hand", labelUrl = "")
+                    }
+                    "Label saved for ${t.name.take(40)}."
+                }.getOrElse { "Couldn't use that label: ${it.message}" }
+            }
+        }
+    }
     // Where a label PDF goes: your saved app, the print screen, or ask.
     var pickFor by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     fun sendLabel(f: java.io.File, name: String) {
@@ -428,6 +444,11 @@ fun InventoryScreen(
                                             DropdownMenuItem(text = { Text("Didn't get paid — undo sale") }, onClick = {
                                                 rowMenu = false
                                                 scope.launch { shipMsg = shop.diasplits.lister.SyncEngine.undoSale(ctx, t.itemId) }
+                                            })
+                                            DropdownMenuItem(text = { Text("Attach the right label") }, onClick = {
+                                                rowMenu = false
+                                                attachFor = t
+                                                attachLabel.launch(arrayOf("application/pdf", "image/*"))
                                             })
                                             DropdownMenuItem(text = { Text("Remove from To ship") }, onClick = {
                                                 rowMenu = false

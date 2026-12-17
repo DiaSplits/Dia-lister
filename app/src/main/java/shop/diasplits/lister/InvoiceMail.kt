@@ -190,13 +190,16 @@ object InvoiceMail {
             val found = folder.search(AndTerm(FromStringTerm("vinted"), ReceivedDateTerm(ComparisonTerm.GE, since)))
             for (m in found.sortedByDescending { it.receivedDate }.take(25)) {
                 val subject = m.subject.orEmpty()
-                val title = Regex("^(.+?)\\s+shipping label", RegexOption.IGNORE_CASE).find(subject)?.groupValues?.get(1)?.trim() ?: continue
+                // "<item> shipping label – use by …" (drop-off), or another label email (e.g. carrier pickup).
+                val title = Regex("^(.+?)\\s+shipping label", RegexOption.IGNORE_CASE).find(subject)?.groupValues?.get(1)?.trim()
+                    ?: subject.takeIf { Regex("label", RegexOption.IGNORE_CASE).containsMatchIn(it) }?.trim() ?: continue
                 runCatching {
                     val body = bodyText(m).replace(Regex("<[^>]+>"), " ")
                     val item = Regex("Item:\\s*(.+)").find(body)?.groupValues?.get(1)?.trim()?.takeIf { it.length > 3 } ?: title
-                    val tracking = Regex("Tracking code:\\s*([A-Z0-9]{8,}?)(?=Shipping|Package|Transaction|[^A-Z0-9]|$)").find(body)?.groupValues?.get(1).orEmpty()
+                    val tracking = Regex("Tracking (?:code|number)[:#]?\\s*([A-Z0-9]{8,}?)(?=Shipping|Package|Transaction|[^A-Z0-9]|$)").find(body)?.groupValues?.get(1).orEmpty()
                     val files = mutableListOf<Pair<String, ByteArray>>(); runCatching { pdfs(m, files) }
-                    out += SaleMail("Vinted", "", item, "Vinted buyer", if (tracking.isNotBlank()) "tracking $tracking" else "", "", files.firstOrNull()?.second)
+                    out += SaleMail("Vinted", "", item, "Vinted buyer", if (tracking.isNotBlank()) "tracking $tracking" else "", "", files.firstOrNull()?.second,
+                        m.receivedDate?.time ?: 0L)
                 }
             }
             folder.close(false)
@@ -377,6 +380,15 @@ object InvoiceMail {
     /** Reads recent sale emails (Mercari/Depop here, Vinted from your other Gmail) and puts the buyer's name and town on the matching To ship item. */
     fun matchSaleEmails(ctx: Context): Int {
         val s = Store.get(ctx)
+        // Two sales of the same item can't share one label: keep it on the older sale and read the newer one again.
+        Shipping.load(s).filter { it.place.startsWith("tracking ") }.groupBy { it.platform to it.place }.values
+            .filter { it.size > 1 }.forEach { same ->
+                same.sortedBy { it.soldAt }.drop(1).filter { !it.shipped }.forEach { t ->
+                    Labels.clear(ctx, t)
+                    Shipping.update(s, t.soldAt, t.itemId) { it.copy(buyer = "", place = "", labelUrl = "") }
+                    ActivityLog.add("check", "${t.platform}: ${t.name.take(40)} had another sale's label (${t.place}) — cleared it to find the right one")
+                }
+            }
         val waiting = Shipping.open(s).filter { it.buyer.isBlank() || (it.labelUrl.isBlank() && !Labels.fileFor(ctx, it).exists()) }
         // Also look back a few days for sales of things that aren't in the app at all.
         val lookBack = System.currentTimeMillis() - 5L * 86_400_000
@@ -401,9 +413,13 @@ object InvoiceMail {
         run {
             fun norm(x: String) = x.lowercase().replace(Regex("[^a-z0-9]"), "")
             val used = mutableSetOf<SaleMail>()
-            for (t in waiting) {
+            for (t in waiting.sortedBy { it.soldAt }) {
                 val item = s.get(t.itemId)
-                val mine = mails.filter { it.platform == t.platform && it !in used }
+                // A tracking code already on another package belongs to that sale, not this one.
+                val taken = Shipping.load(s).filter { !(it.soldAt == t.soldAt && it.itemId == t.itemId) && it.place.startsWith("tracking ") }
+                    .map { it.platform to it.place }.toSet()
+                val mine = mails.filter { it.platform == t.platform && it !in used && (t.platform to it.place) !in taken }
+                    .sortedBy { if (it.time > 0) kotlin.math.abs(it.time - t.soldAt) else Long.MAX_VALUE }
                 val hit = mine.firstOrNull { it.listingId.isNotBlank() && item?.listing(Platform.MERCARI)?.listingId?.let { id -> id.isNotBlank() && it.listingId.contains(id.removePrefix("m")) } == true }
                     ?: mine.firstOrNull { m -> similar(m.title, item?.title ?: t.name) || similar(m.title, t.name) }
                     ?: continue
