@@ -29,6 +29,16 @@ class SaleListener : NotificationListenerService() {
         val ex = sbn.notification?.extras ?: return
         val text = listOf("android.title", "android.text", "android.bigText", "android.subText")
             .joinToString(" ") { ex.getCharSequence(it)?.toString().orEmpty() }
+        // "Your item is on its way" / "in transit": tick Shipped on To ship if you haven't yet.
+        if (Transit.isTransit(text)) {
+            val tkey = "t" + sbn.packageName + sbn.postTime
+            if (tkey !in seen) {
+                seen += tkey; if (seen.size > 50) seen.removeAt(0)
+                val app = appName(sbn.packageName)
+                scope.launch { runCatching { Transit.fromNotification(applicationContext, app, text) } }
+            }
+            return
+        }
         // "Your order was delivered": celebrate it (you get paid once it arrives).
         if (Regex("deliver|has arrived|package arrived", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
             val dkey = "d" + sbn.packageName + sbn.postTime

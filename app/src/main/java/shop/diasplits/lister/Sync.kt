@@ -314,6 +314,8 @@ object SyncEngine {
             runCatching { Suppliers.automatic(ctx) }
             runCatching { Picks.automatic(ctx) }
             runCatching { withContext(Dispatchers.IO) { InvoiceMail.automatic(ctx) } }
+            // "In transit" emails tick Shipped on To ship.
+            runCatching { withContext(Dispatchers.IO) { Transit.automatic(ctx) } }
         }
         if (quick) background.launch { extras() } else extras()
 
