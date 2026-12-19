@@ -72,8 +72,29 @@ object Shipping {
                 else t
             }
             loaded = true
+            val merged = mergeVintedBundles(s, _tasks.value)
+            if (merged != _tasks.value) save(s, merged)
         }
         return _tasks.value
+    }
+
+    /**
+     * Vinted reports each item in a bundle as its own sale, a moment apart. Sales on Vinted that came in
+     * within a few minutes of each other are one buyer's bundle: show them as one package, like Mercari bundles.
+     */
+    private const val BUNDLE_WINDOW = 15L * 60_000
+    fun mergeVintedBundles(s: Store, list: List<ShipTask>): List<ShipTask> {
+        val singles = list.filter { it.platform == "Vinted" && !it.shipped && it.alsoItems.isEmpty() && !it.name.startsWith("Bundle") }
+            .sortedBy { it.soldAt }
+        if (singles.size < 2) return list
+        val groups = mutableListOf<MutableList<ShipTask>>()
+        for (t in singles) {
+            val g = groups.lastOrNull()
+            if (g != null && t.soldAt - g.last().soldAt <= BUNDLE_WINDOW) g += t else groups += mutableListOf(t)
+        }
+        var out = list
+        for (g in groups.filter { it.size > 1 }) out = bundle(s, out, g)
+        return out
     }
 
     private fun save(s: Store, list: List<ShipTask>) {
@@ -82,6 +103,37 @@ object Shipping {
         val keep = list.filter { !it.shipped || it.soldAt > cutoff }
         _tasks.value = keep
         s.setStr(K.SHIP_TASKS, JSONArray().apply { keep.forEach { put(it.toJson()) } }.toString())
+    }
+
+    /** Turns several To ship entries into one bundle package (the first one with a label is kept). */
+    private fun bundle(s: Store, list: List<ShipTask>, g: List<ShipTask>): List<ShipTask> {
+        val parts = g.flatMap { t -> listOf(t) }
+        val main = parts.firstOrNull { it.place.isNotBlank() || it.labelUrl.isNotBlank() } ?: parts.first()
+        val others = parts.filter { it !== main }
+        val names = (listOf(main) + others).flatMap { t ->
+            if (t.name.startsWith("Bundle (")) t.name.substringAfter("): ").split(" + ") else listOf(t.name.take(30))
+        }
+        val also = (main.alsoItems + others.flatMap { listOf(it.itemId) + it.alsoItems }).distinct()
+        val first = s.get(main.itemId)
+        val merged = main.copy(
+            name = ("Bundle (${names.size}): " + names.joinToString(" + ")).take(120),
+            alsoItems = also,
+            units = (listOf(main) + others).sumOf { it.units.coerceAtLeast(1) },
+            shipBy = (listOf(main) + others).minOf { it.shipBy },
+            packed = (listOf(main) + others).all { it.packed },
+            box = if (first != null) suggestBox(s, first, names.size) else main.box,
+        )
+        ActivityLog.add("sale", "${main.platform} bundle: " + names.joinToString(" + ") + " \u2014 one package")
+        return list.filterNot { o -> others.any { it.soldAt == o.soldAt && it.itemId == o.itemId } }
+            .map { if (it.soldAt == main.soldAt && it.itemId == main.itemId) merged else it }
+    }
+
+    /** "⋯ → Bundle with …": you say two packages are going to the same buyer. */
+    fun combine(s: Store, a: ShipTask, b: ShipTask) {
+        val list = load(s)
+        val x = list.firstOrNull { it.soldAt == a.soldAt && it.itemId == a.itemId } ?: return
+        val y = list.firstOrNull { it.soldAt == b.soldAt && it.itemId == b.itemId } ?: return
+        save(s, bundle(s, list, listOf(x, y)))
     }
 
     fun boxes(s: Store): List<String> =
@@ -114,7 +166,7 @@ object Shipping {
             itemId = item.id, name = item.tagName.ifBlank { item.title.take(60) }, platform = platform.label,
             soldAt = now, shipBy = now + SHIP_WITHIN, box = suggestBox(s, item, units), units = units,
         )
-        save(s, load(s) + t)
+        save(s, mergeVintedBundles(s, load(s) + t))
     }
 
     /** A sale of something that isn't a listing in the app (found in a sale email). */

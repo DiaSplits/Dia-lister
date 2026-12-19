@@ -445,6 +445,13 @@ fun InventoryScreen(
                                                 rowMenu = false
                                                 scope.launch { shipMsg = shop.diasplits.lister.SyncEngine.undoSale(ctx, t.itemId) }
                                             })
+                                            // Same buyer, separate sales (e.g. a Vinted bundle that wasn't caught): make it one package.
+                                            openShips.filter { o -> o.platform == t.platform && !(o.soldAt == t.soldAt && o.itemId == t.itemId) }.forEach { o ->
+                                                DropdownMenuItem(text = { Text("Bundle with " + o.name.take(32)) }, onClick = {
+                                                    rowMenu = false
+                                                    shop.diasplits.lister.Shipping.combine(store, t, o)
+                                                })
+                                            }
                                             DropdownMenuItem(text = { Text("Attach the right label") }, onClick = {
                                                 rowMenu = false
                                                 attachFor = t
