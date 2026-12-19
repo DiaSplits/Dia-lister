@@ -72,6 +72,14 @@ object Shipping {
                 else t
             }
             loaded = true
+            // 1.22 marked the Dec 19 Vinted bundle shipped from an old notification (from before the sale): undo once.
+            if (s.long("fix_1219_unship", 0) == 0L) {
+                s.setLong("fix_1219_unship", System.currentTimeMillis())
+                val fixed = _tasks.value.map {
+                    if (it.platform == "Vinted" && it.shipped && it.delivered == 0L && it.soldAt in 1797688800000L..1797703200000L) it.copy(shipped = false) else it
+                }
+                if (fixed != _tasks.value) save(s, fixed)
+            }
             val merged = mergeVintedBundles(s, _tasks.value)
             if (merged != _tasks.value) save(s, merged)
         }

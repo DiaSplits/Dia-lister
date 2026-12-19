@@ -75,7 +75,7 @@ object Transit {
             ?: Regex("@([A-Za-z0-9_.\\-]+)").findAll(text).map { it.groupValues[1].lowercase().trimEnd('.') }
                 .firstNotNullOfOrNull { h -> w.firstOrNull { it.buyer.lowercase().contains("@$h") } }
             // Vinted: "…on its way to the buyer! Estimated delivery is … for <item>"
-            ?: Regex("\\bfor\\s+(.{4,80})$").find(text.trim())?.groupValues?.get(1)?.let { tail ->
+            ?: Regex("\\bfor\\s+(.{4,})$").find(text.trim().trimEnd('.', '!'))?.groupValues?.get(1)?.let { tail ->
                 fun n(x: String) = x.lowercase().replace(Regex("[^a-z0-9]"), "")
                 val k = n(tail).take(30)
                 if (k.length < 4) null else one(w.filter { n(named(it)).startsWith(k) || n(it.name).startsWith(k) || n(named(it)).contains(k) })
@@ -84,10 +84,12 @@ object Transit {
     }
 
     /** An app notification said a package is on its way: find which order. */
-    fun fromNotification(ctx: Context, platform: String, text: String) {
+    fun fromNotification(ctx: Context, platform: String, text: String, postedAt: Long = System.currentTimeMillis()) {
         if (!isTransit(text)) return
         val s = Store.get(ctx)
-        val w = waiting(s).filter { it.platform == platform }
+        // Only sales from before the notification: when the app restarts, Android hands back old notifications
+        // still in the shade, and yesterday's "on its way" must not mark today's sale of the same item shipped.
+        val w = waiting(s).filter { it.platform == platform && it.soldAt < postedAt }
         if (w.isEmpty()) return
         val t = find(s, w, "", text) ?: w.singleOrNull()?.takeIf { SELLER.containsMatchIn(text) }
         if (t == null) {

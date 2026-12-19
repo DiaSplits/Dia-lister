@@ -35,7 +35,7 @@ class SaleListener : NotificationListenerService() {
             if (tkey !in seen) {
                 seen += tkey; if (seen.size > 50) seen.removeAt(0)
                 val app = appName(sbn.packageName)
-                scope.launch { runCatching { Transit.fromNotification(applicationContext, app, text) } }
+                scope.launch { runCatching { Transit.fromNotification(applicationContext, app, text, sbn.postTime) } }
             }
             return
         }
