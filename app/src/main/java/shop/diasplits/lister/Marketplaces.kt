@@ -598,6 +598,35 @@ object Marketplaces {
     var t = el.closest('button,label,[role=radio],[role=option],[role=menuitem],li,a') || el;
     t.scrollIntoView({block: 'center'}); t.click();
   }
+  // A full finger tap (pointer + mouse + click), for menus that only react to press/release, not a bare click.
+  function tapEl(el){
+    var t = el.closest('button,label,[role=radio],[role=option],[role=menuitem],li,a') || el;
+    t.scrollIntoView({block: 'center'});
+    var r = t.getBoundingClientRect();
+    var o = {bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0};
+    var po = {pointerId: 1, pointerType: 'touch', isPrimary: true};
+    for (var k in o) po[k] = o[k];
+    try { t.dispatchEvent(new PointerEvent('pointerdown', po)); } catch (e) {}
+    t.dispatchEvent(new MouseEvent('mousedown', o));
+    try { t.dispatchEvent(new PointerEvent('pointerup', po)); } catch (e) {}
+    t.dispatchEvent(new MouseEvent('mouseup', o));
+    t.dispatchEvent(new MouseEvent('click', o));
+  }
+  // Types into a search-style dropdown without leaving it (setVal's blur would close and clear it).
+  function typeInto(el, v){
+    try {
+      el.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', {bubbles: true}));
+      return true;
+    } catch (e) { return false; }
+  }
+  function key(el, k, code){
+    ['keydown', 'keyup'].forEach(function(t){
+      el.dispatchEvent(new KeyboardEvent(t, {key: k, code: k, keyCode: code, which: code, bubbles: true, cancelable: true}));
+    });
+  }
+  function optionLike(el){ return !!(el && el.closest('[role=option],[role=menuitem],[role=listbox],[role=menu]')); }
   // Element whose own text matches one of the choices; exact matches win, then "starts with".
   function findText(cands, scope, sel){
     sel = sel || 'button,[role=radio],[role=option],[role=menuitem],label,li,a,div,span,p';
@@ -633,10 +662,53 @@ object Marketplaces {
     var sc = scopeOf(lab, 3);
     return sc.querySelector('select,[role=combobox],[aria-haspopup],input:not([type=checkbox]):not([type=radio]):not([type=file]),button');
   }
+  // Did the field keep the choice? Reads the field with any open menu taken out.
+  function chosen(re, cands){
+    var c = control(re), lab = labelEl(re) || c; if (!lab) return false;
+    var sc = scopeOf(lab, 3).cloneNode(true);
+    [].slice.call(sc.querySelectorAll('[role=listbox],[role=option],[role=menu],[role=menuitem],ul')).forEach(function(n){ n.remove(); });
+    var txt = norm(sc.textContent + ' ' + (c && c.value ? c.value : ''));
+    return cands.some(function(x){ var n = norm(x); return n && txt.indexOf(n) >= 0; });
+  }
+  // Pick with the keyboard: type (if it's a search box) or arrow through the list, then Enter.
+  async function byKeyboard(re, cands){
+    var c = control(re); if (!c) return false;
+    var inp = c.tagName === 'INPUT' ? c : (c.querySelector ? c.querySelector('input') : null);
+    var target = inp || c;
+    target.focus();
+    if (inp && !inp.readOnly) {
+      typeInto(inp, cands[0]); await sleep(600);
+      key(inp, 'ArrowDown', 40); await sleep(250); key(inp, 'Enter', 13); await sleep(500);
+      if (chosen(re, cands)) return true;
+    }
+    key(target, 'ArrowDown', 40); await sleep(400);
+    for (var i = 0; i < 15; i++) {
+      var id = target.getAttribute('aria-activedescendant');
+      var act = (id && document.getElementById(id)) ||
+        document.querySelector('[role=option][aria-selected=true],[role=option][data-highlighted],[role=option][data-focus],[role=option][class*=ocus],[role=option][class*=ighlight]');
+      var t = act ? norm(act.innerText || act.textContent) : '';
+      if (t && cands.some(function(x){ var n = norm(x); return t === n || t.indexOf(n) === 0; })) {
+        key(target, 'Enter', 13); await sleep(500);
+        return chosen(re, cands);
+      }
+      key(target, 'ArrowDown', 40); await sleep(150);
+    }
+    closeMenus();
+    return false;
+  }
+  // Tap an option, then make sure it stuck; if not, try once more with the keyboard.
+  async function pick(re, cands, name, opt){
+    tapEl(opt); await sleep(500);
+    if (chosen(re, cands)) { DiaLister.log(name + ' set'); return true; }
+    if (await byKeyboard(re, cands)) { DiaLister.log(name + ' set'); return true; }
+    DiaLister.log(name + ': picked it, but the menu didn\'t keep it'); return false;
+  }
   async function choose(re, cands, name){
     if (!cands || !cands.length) return true;
     var lab = await waitFor(function(){ return labelEl(re) || control(re); }, 6000);
     if (!lab) { DiaLister.log(name + ': field not found'); return false; }
+    // Depop menus: already showing the right choice? (Other sites list every choice on the form, so skip this there.)
+    if (data.depop && chosen(re, cands)) { DiaLister.log(name + ' set'); return true; }
     var c = control(re);
     if (c && c.tagName === 'SELECT') {
       for (var i = 0; i < c.options.length; i++) {
@@ -648,12 +720,18 @@ object Marketplaces {
     }
     // Option buttons shown right on the form (like Mercari's condition)
     var direct = findText(cands, scopeOf(lab, 4), 'button,[role=radio],label,[role=option],li,div,span');
-    if (direct && direct !== lab) { clickEl(direct); DiaLister.log(name + ' set'); return true; }
-    // A drop-down: open it, then pick the option. Never while you're tapping the page yourself.
+    if (direct && direct !== lab) {
+      if (optionLike(direct)) return await pick(re, cands, name, direct); // a menu that was already open
+      clickEl(direct); DiaLister.log(name + ' set'); return true;
+    }
+    // A drop-down: open it, pick the option, check it stuck. Never while you're tapping the page yourself.
     if (c && !userBusy()) {
-      clickEl(c); await sleep(400);
-      var opt = await waitFor(function(){ return findText(cands, document, '[role=option],[role=menuitem],li,button,label,div,span'); }, 3000);
-      if (opt) { clickEl(opt); DiaLister.log(name + ' set'); return true; }
+      var menuOpt = function(){ return findText(cands, document, '[role=option],[role=menuitem],li,button,label,div,span'); };
+      tapEl(c); await sleep(400);
+      var opt = await waitFor(menuOpt, 2000);
+      if (!opt) { c.click(); await sleep(400); opt = await waitFor(menuOpt, 2000); } // menus that toggle on click only
+      if (opt) return await pick(re, cands, name, opt);
+      if (await byKeyboard(re, cands)) { DiaLister.log(name + ' set'); return true; }
       closeMenus(); // couldn't find the option: don't leave the menu open over the page
     }
     DiaLister.log(name + ': option not found'); return false;
