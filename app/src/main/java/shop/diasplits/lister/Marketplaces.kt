@@ -683,11 +683,12 @@ object Marketplaces {
   }
   function optionLike(el){ return !!(el && el.closest('[role=option],[role=menuitem],[role=listbox],[role=menu]')); }
   // Element whose own text matches one of the choices; exact matches win, then "starts with".
-  function findText(cands, scope, sel){
+  function findText(cands, scope, sel, anyVis){
     sel = sel || 'button,[role=radio],[role=option],[role=menuitem],label,li,a,div,span,p';
     var els = (scope || document).querySelectorAll(sel), best = null, score = 1e9;
     for (var i = 0; i < els.length; i++) {
-      var el = els[i]; if (!visible(el)) continue;
+      var el = els[i]; if (!anyVis && !visible(el)) continue;
+      // innerText is empty for things not laid out on screen, so fall back to textContent.
       var t = norm(el.innerText || el.textContent); if (!t || t.length > 70) continue;
       for (var k = 0; k < cands.length; k++) {
         var c = norm(cands[k]); var sc = -1;
@@ -908,8 +909,9 @@ object Marketplaces {
     b.scrollIntoView({block: 'center'}); b.click(); await sleep(900);
     // Vinted's picker is a pop-up; look for the choice inside it. It may not show on screen in the app, but it's there.
     var opt = await waitFor(function(){
-      var m = vintedOverlay() || document;
-      var o = findText(cands, m, '[role=option],[role=radio],[role=button],li,label,button,div,span');
+      var m = vintedOverlay();
+      var o = m ? findText(cands, m, '[role=option],[role=radio],[role=button],li,label,button,div,span', true)
+                : findText(cands, document, '[role=option],[role=radio],[role=button],li,label,button,div,span');
       return o && o !== b && !b.contains(o) ? o : null;
     }, 3000);
     var save = function(){
@@ -921,8 +923,8 @@ object Marketplaces {
       clickEl(opt); await sleep(500); save(); await sleep(700);
       if (!has()) {
         if (!vintedOverlay()) { b.click(); await sleep(900); }
-        var m2 = vintedOverlay() || document;
-        var o2 = findText(cands, m2, '[role=option],[role=radio],[role=button],li,label,button,div,span') || opt;
+        var m2 = vintedOverlay();
+        var o2 = (m2 && findText(cands, m2, '[role=option],[role=radio],[role=button],li,label,button,div,span', true)) || opt;
         tapEl(o2); await sleep(500); save(); await sleep(700);
       }
     }
@@ -930,7 +932,7 @@ object Marketplaces {
     await vintedClose();
     if (ok) { DiaLister.log(name + ' set'); return true; }
     window.__dlVintedStop = true;
-    DiaLister.log(name + ': ' + (opt ? 'didn\'t take' : 'no "' + cands[0] + '" option') + ' — pick it yourself');
+    DiaLister.log(name + ': ' + (opt ? 'didn\'t take' : 'no "' + cands[0] + '" option' + (vintedOverlay() ? '' : ' (picker didn\'t open)')) + ' — pick it yourself');
     return false;
   }
 

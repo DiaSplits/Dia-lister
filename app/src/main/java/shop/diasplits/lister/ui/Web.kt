@@ -83,7 +83,12 @@ class PhotoBridge(
     }
 
     @JavascriptInterface
-    fun log(s: String) { Log.d("DiaLister", s); main.post { onLog(s) } }
+    fun log(s: String) {
+        Log.d("DiaLister", s)
+        // Also in the Activity log, so a failed fill can be traced later.
+        runCatching { shop.diasplits.lister.ActivityLog.add("fill", s.take(200)) }
+        main.post { onLog(s) }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
