@@ -886,7 +886,7 @@ object Marketplaces {
   // choice, check the button now shows it, and always close the picker. One failure stops all Vinted pickers.
   function vintedShown(id){ var b = document.getElementById(id); return b ? norm(b.innerText || b.textContent) : ''; }
   function vintedOverlay(){
-    var ds = document.querySelectorAll('[role=dialog],[aria-modal=true]');
+    var ds = document.querySelectorAll('.ReactModal__Overlay,[role=dialog],[aria-modal=true]');
     for (var i = 0; i < ds.length; i++) if (visible(ds[i])) return ds[i];
     return null;
   }
@@ -895,7 +895,7 @@ object Marketplaces {
       var d = vintedOverlay(); if (!d) return;
       closeMenus(); document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true}));
       await sleep(400); if (!vintedOverlay()) return;
-      var x = d.querySelector('[aria-label*=lose],[aria-label*=ack],[data-testid*=close],[data-testid*=back]');
+      var x = d.querySelector('[data-testid${'$'}=close-button],[data-testid*=close],[aria-label*=lose],[aria-label*=ack],[data-testid*=back]');
       if (x) { x.click(); await sleep(400); }
     }
     if (vintedOverlay()) DiaLister.log('Vinted picker stayed open — tap outside it or press back');
@@ -905,14 +905,26 @@ object Marketplaces {
     var has = function(){ var t = vintedShown(id); return cands.some(function(c){ return norm(c) === t; }); };
     if (has()) { DiaLister.log(name + ' set'); return true; }
     if (window.__dlVintedStop || userBusy() || vintedOverlay()) return false;
-    b.scrollIntoView({block: 'center'}); b.click(); await sleep(700);
+    b.scrollIntoView({block: 'center'}); b.click(); await sleep(900);
+    // Vinted's picker is a pop-up; look for the choice inside it. It may not show on screen in the app, but it's there.
     var opt = await waitFor(function(){
-      var o = findText(cands, document, '[role=option],[role=radio],[role=button],li,label,button,div,span');
+      var m = vintedOverlay() || document;
+      var o = findText(cands, m, '[role=option],[role=radio],[role=button],li,label,button,div,span');
       return o && o !== b && !b.contains(o) ? o : null;
     }, 3000);
+    var save = function(){
+      var m = vintedOverlay(); if (!m) return;
+      var s = m.querySelector('[data-testid=input-dropdown-save-button]') || findText(['Save', 'Done', 'Apply', 'Confirm'], m, 'button');
+      if (s) s.click();
+    };
     if (opt) {
-      clickEl(opt); await sleep(700);
-      if (!has()) { tapEl(opt); await sleep(700); }
+      clickEl(opt); await sleep(500); save(); await sleep(700);
+      if (!has()) {
+        if (!vintedOverlay()) { b.click(); await sleep(900); }
+        var m2 = vintedOverlay() || document;
+        var o2 = findText(cands, m2, '[role=option],[role=radio],[role=button],li,label,button,div,span') || opt;
+        tapEl(o2); await sleep(500); save(); await sleep(700);
+      }
     }
     var ok = has();
     await vintedClose();

@@ -274,6 +274,8 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                                     ctx.startActivity(android.content.Intent.createChooser(send, "Send form report"))
                                 }
                             }) { Text("Form report") }
+                            // Vinted's pickers can open as a grey layer with nothing on it; this closes it without leaving the page.
+                            if (p == Platform.VINTED) TextButton(onClick = { webView?.evaluateJavascript(CLOSE_POPUP_JS, null) }) { Text("Close pop-up") }
                             if (captured != null) Text("✓ Link saved", color = MaterialTheme.colorScheme.primary)
                         }
                         }
@@ -445,6 +447,19 @@ private fun Banner(text: String) {
 }
 
 
+/** Closes a stuck pop-up (Vinted's grey picker) without going back a page. */
+private const val CLOSE_POPUP_JS = """
+(function(){
+  var ms = document.querySelectorAll('.ReactModal__Overlay,[role=dialog],[aria-modal=true]');
+  for (var i = 0; i < ms.length; i++) {
+    var x = ms[i].querySelector('[data-testid$=close-button],[data-testid*=close],[aria-label*=lose]');
+    if (x) { x.click(); continue; }
+    ['keydown','keyup'].forEach(function(t){ document.dispatchEvent(new KeyboardEvent(t, {key:'Escape', code:'Escape', keyCode:27, bubbles:true})); });
+    if (ms[i].classList.contains('ReactModal__Overlay')) ms[i].click();
+  }
+})();
+"""
+
 /** Lists the form's fields and labels (no values you typed) so autofill can be matched to the page. */
 private const val FORM_REPORT_JS = """
 (function(){
@@ -472,6 +487,22 @@ private const val FORM_REPORT_JS = """
     out.push(el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + ' cls=' + t(String(el.className)).slice(0, 40) +
       ' pos=' + cs.position + ' z=' + cs.zIndex + ' rect=' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) +
       ' vis=' + cs.visibility + ' op=' + cs.opacity + ' disp=' + cs.display + ' tf=' + t(cs.transform).slice(0, 30) + ' "' + t(el.innerText).slice(0, 40) + '"');
+  }
+  // Pop-ups: where their content sits and what choices are in them (for Vinted's grey pickers).
+  var pops = document.querySelectorAll('.ReactModal__Content,[role=dialog],[aria-modal=true]');
+  for (var q = 0; q < pops.length && q < 3; q++) {
+    var pe = pops[q], pr = pe.getBoundingClientRect(), pc = getComputedStyle(pe);
+    out.push('--- pop-up ' + (q + 1) + ' --- cls=' + t(String(pe.className)).slice(0, 60) + ' rect=' + Math.round(pr.left) + ',' + Math.round(pr.top) + ' ' + Math.round(pr.width) + 'x' + Math.round(pr.height) +
+      ' pos=' + pc.position + ' op=' + pc.opacity + ' vis=' + pc.visibility + ' tf=' + t(pc.transform).slice(0, 40) + ' anim=' + t(pc.animationName) + ' maxH=' + pc.maxHeight + ' h=' + pc.height);
+    var a = pe.parentElement, chain = [];
+    for (var u = 0; u < 4 && a && a !== document.body; u++, a = a.parentElement) { var ac = getComputedStyle(a); chain.push(a.tagName.toLowerCase() + ' op=' + ac.opacity + ' tf=' + t(ac.transform).slice(0, 30) + ' ov=' + ac.overflow); }
+    out.push('parents: ' + chain.join(' < '));
+    var kids = pe.querySelectorAll('button,[role=option],[role=radio],li,label,input'), seen = 0;
+    for (var v = 0; v < kids.length && seen < 25; v++) {
+      var kr = kids[v].getBoundingClientRect(), kt = t(kids[v].innerText || kids[v].getAttribute('aria-label') || '');
+      if (!kt && kids[v].tagName !== 'INPUT') continue; seen++;
+      out.push('  ' + kids[v].tagName.toLowerCase() + (kids[v].getAttribute('data-testid') ? ' testid=' + t(kids[v].getAttribute('data-testid')) : '') + ' "' + kt + '" at ' + Math.round(kr.left) + ',' + Math.round(kr.top) + ' ' + Math.round(kr.width) + 'x' + Math.round(kr.height));
+    }
   }
   var mid = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
   out.push('center element: ' + (mid ? mid.tagName.toLowerCase() + ' cls=' + t(String(mid.className)).slice(0, 50) : 'none'));
