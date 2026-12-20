@@ -469,12 +469,20 @@ object Marketplaces {
         val sku = JSONObject.quote(if (p == Platform.DEPOP) Barcodes.code(item) else "")
         val cond = org.json.JSONArray(conditionLabels(p, item.condition)).toString()
         val brand = JSONObject.quote(if (p == Platform.DEPOP) item.brand else "")
+        // Depop: if the brand isn't in Depop's list, fall back to Sega or FuRyu for figures (FuRyu first if the title says FuRyu).
+        val brands = org.json.JSONArray(if (p != Platform.DEPOP) emptyList() else buildList {
+            if (item.brand.isNotBlank()) add(item.brand)
+            if (vintedSize(item).isNotBlank()) {
+                val fb = if (item.title.contains("furyu", true)) listOf("FuRyu", "Sega") else listOf("Sega", "FuRyu")
+                fb.filter { f -> none { it.equals(f, true) } }.forEach { add(it) }
+            }
+        }).toString()
         val ship = JSONObject.quote(if (p == Platform.DEPOP) parcelSize(item) else "")
         return """
 (function(){
   if (window.__dlRunning) return; window.__dlRunning = true;
   var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}, sku: $sku,
-              cond: $cond, brand: $brand, ship: $ship, depop: ${p == Platform.DEPOP}, vinted: ${p == Platform.VINTED},
+              cond: $cond, brand: $brand, brands: $brands, ship: $ship, depop: ${p == Platform.DEPOP}, vinted: ${p == Platform.VINTED},
               size: ${JSONObject.quote(if (p == Platform.VINTED) vintedSize(item) else "")},
               qty: ${if (p == Platform.DEPOP && item.quantity > 1) "\"${item.quantity}\"" else "\"\""}};
   // Photos are added once per page, even if this script runs again.
@@ -914,10 +922,97 @@ object Marketplaces {
     return false;
   }
 
+  // Depop's drop-downs: input #<id>-input, menu #<id>-menu, toggle #<id>-toggle-button, and a
+  // "clear the selected value" button once something is picked. The input shows the picked value.
+  function dsInput(id){ return document.getElementById(id + '-input'); }
+  function dsBox(id){
+    var b = dsInput(id); if (!b) return null;
+    for (var k = 0; k < 4 && b.parentElement; k++) {
+      var up = b.parentElement;
+      if (up.querySelectorAll('[role=combobox]').length > 1) break;
+      b = up;
+    }
+    return b;
+  }
+  function dsValue(id){
+    var i = dsInput(id); if (!i) return '';
+    var box = dsBox(id);
+    if (box && box.querySelector('[aria-label^="clear the selected"],[data-testid${'$'}="__clear"]')) return norm(i.value);
+    if (i.getAttribute('aria-expanded') === 'true' || document.activeElement === i) return ''; // still typing
+    return norm(i.value);
+  }
+  function dsHas(id, cands){
+    var v = dsValue(id);
+    return !!v && cands.some(function(c){ var n = norm(c); return v === n || v.indexOf(n) === 0; });
+  }
+  function dsShut(id){
+    var i = dsInput(id); if (!i) return;
+    closeMenus(); key(i, 'Escape', 27);
+    if (i.getAttribute('aria-expanded') === 'true') { var t = document.getElementById(id + '-toggle-button'); if (t) t.click(); }
+  }
+  // Open the menu (or type to search it), tap the matching option, check the field kept it.
+  async function dsPick(id, cands, typeIt){
+    var i = dsInput(id); if (!i) return false;
+    if (dsHas(id, cands)) return true;
+    if (userBusy()) return false;
+    i.scrollIntoView({block: 'center'});
+    if (typeIt) { i.focus(); typeInto(i, cands[0]); }
+    else { var t = document.getElementById(id + '-toggle-button'); (t || i).click(); }
+    await sleep(800);
+    var opt = await waitFor(function(){
+      var m = document.getElementById(id + '-menu'); if (!m) return null;
+      var o = findText(cands, m, '[role=option],li,div,span');
+      return o ? (o.closest('[role=option],li') || o) : null;
+    }, 2500);
+    if (opt) {
+      opt.click(); await sleep(600);
+      if (!dsHas(id, cands)) { tapEl(opt); await sleep(600); }
+    }
+    var ok = dsHas(id, cands);
+    if (!ok) { if (typeIt) typeInto(i, ''); dsShut(id); await sleep(300); }
+    return ok;
+  }
+  async function dsBrand(){
+    var list = data.brands && data.brands.length ? data.brands : [data.brand];
+    if (list.some(function(b){ return dsHas('brand', [b]); })) { DiaLister.log('Brand set'); return true; }
+    for (var k = 0; k < list.length; k++) {
+      if (await dsPick('brand', [list[k]], true)) {
+        DiaLister.log('Brand set' + (k > 0 ? ' to ' + list[k] + ' (' + list[0] + ' isn\'t on Depop)' : ''));
+        return true;
+      }
+    }
+    dsShut('brand');
+    DiaLister.log('Brand: none of ' + list.join(', ') + ' is in Depop\'s list — pick it yourself');
+    return false;
+  }
+  // Category: take Depop's first suggestion (the "+ Everything else / …" buttons under the field).
+  async function dsCategory(){
+    if (!dsInput('group')) return false;
+    if (dsValue('group')) { DiaLister.log('Category set'); return true; }
+    if (userBusy()) return false;
+    var start = document.getElementById('group-toggle-button') || dsInput('group');
+    var stop = document.getElementById('brand-label') || dsInput('brand');
+    var bs = document.querySelectorAll('button'), sug = [];
+    for (var k = 0; k < bs.length; k++) {
+      var b = bs[k], t = (b.innerText || b.textContent || '').trim();
+      if (!t || t.indexOf('/') < 0 || !visible(b)) continue;
+      if (!(start.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if (stop && !(b.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      sug.push(b);
+    }
+    if (!sug.length) return false; // suggestions not shown yet; try again next pass
+    var pickB = sug[0], name = (pickB.innerText || '').replace(/^\s*\+\s*/, '').trim();
+    pickB.scrollIntoView({block: 'center'}); pickB.click(); await sleep(900);
+    if (!dsValue('group')) { tapEl(pickB); await sleep(900); }
+    if (dsValue('group')) { DiaLister.log('Category set: ' + name); return true; }
+    DiaLister.log('Category: tapped "' + name + '" but it didn\'t take — tap it yourself');
+    return false;
+  }
+
   // Runs on its own (not tied to the main fill), in a few passes because these fields can appear late.
   async function extras(){
     var ok = window.__dlOk = window.__dlOk || {};
-    for (var pass = 0; pass < (data.vinted ? 12 : 6); pass++) {
+    for (var pass = 0; pass < (data.vinted || data.depop ? 12 : 6); pass++) {
       try {
         await sleep(pass === 0 ? 1500 : 4000);
         if (dismissPopups()) await sleep(800);
@@ -936,11 +1031,32 @@ object Marketplaces {
           var more = findText(['More info', 'Item info', 'Additional info', 'Add more info', 'Add more details', 'More details', 'Show more'], document, 'button,[role=button],a,summary');
           if (more) { clickEl(more); ok.more = true; await sleep(700); }
         }
-        if (data.depop && !ok.cat) { ok.cat = await category(); if (ok.cat) await sleep(800); }
-        if (!ok.cond && data.cond.length) ok.cond = await choose(/^condition|item condition|condition$/, data.cond, 'Condition');
+        // Depop's current form (named drop-downs): handled field by field, each one checked.
+        // A field that fails twice is left for you (so it doesn't keep typing while you fix it).
+        var ds = data.depop && !!dsInput('condition');
+        if (ds) {
+          var tr = window.__dlTry = window.__dlTry || {};
+          var gaveUp = function(k){ tr[k] = (tr[k] || 0) + 1; return tr[k] >= 2; };
+          if (!ok.cat) { ok.cat = await dsCategory(); if (ok.cat) await sleep(1000); else if (pass >= 8) ok.cat = 'skip'; }
+          if (!ok.cond && data.cond.length) {
+            ok.cond = await dsPick('condition', data.cond, false);
+            if (ok.cond) DiaLister.log('Condition set');
+            else if (gaveUp('cond')) { ok.cond = 'skip'; DiaLister.log('Condition: couldn\'t pick ' + data.cond[0] + ' — pick it yourself'); }
+          }
+          if (!ok.brand && (data.brand || (data.brands && data.brands.length))) { ok.brand = await dsBrand(); if (!ok.brand) ok.brand = 'skip'; }
+          if (!ok.ship && data.ship && dsInput('shippingMethods')) {
+            ok.ship = await dsPick('shippingMethods', [data.ship], false);
+            if (ok.ship) DiaLister.log('Package size set');
+            else if (gaveUp('ship')) { ok.ship = 'skip'; DiaLister.log('Package size: couldn\'t pick ' + data.ship + ' — pick it yourself'); }
+          }
+          if (!ok.sku && data.sku && !(control(/\bsku\b/) || find('input', /\bsku\b/))) ok.sku = 'none'; // this form has no SKU box
+        } else {
+          if (data.depop && !ok.cat) { ok.cat = await category(); if (ok.cat) await sleep(800); }
+          if (!ok.cond && data.cond.length) ok.cond = await choose(/^condition|item condition|condition${'$'}/, data.cond, 'Condition');
+          if (data.depop && !ok.brand && data.brand) ok.brand = await brand();
+          if (data.depop && !ok.ship && data.ship) ok.ship = await choose(/parcel size|package size|parcel|shipping size|package/, [data.ship], 'Package size');
+        }
         if (data.depop) {
-          if (!ok.brand && data.brand) ok.brand = await brand();
-          if (!ok.ship && data.ship) ok.ship = await choose(/parcel size|package size|parcel|shipping size|package/, [data.ship], 'Package size');
           if (!ok.sku && data.sku) {
             var s2 = control(/\bsku\b/) || find('input', /\bsku\b/);
             if (s2 && s2.tagName === 'INPUT' && setVal(s2, data.sku)) { ok.sku = true; window.__dlSkuDone = true; DiaLister.log('SKU set'); }

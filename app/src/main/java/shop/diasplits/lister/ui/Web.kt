@@ -135,7 +135,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     fun inject(manual: Boolean = false) {
         val js = fillJs ?: return
         if (manual) {
-            webView?.evaluateJavascript("window.__dlRunning=false;window.__dlExtras=false;window.__dlOk={};window.__dlVintedStop=false;", null)
+            webView?.evaluateJavascript("window.__dlRunning=false;window.__dlExtras=false;window.__dlOk={};window.__dlVintedStop=false;window.__dlTry={};", null)
             fieldStatus.clear()
         }
         webView?.evaluateJavascript("window.__dlTries=0;", null)
