@@ -1051,13 +1051,22 @@ object Marketplaces {
         if (ds) {
           var tr = window.__dlTry = window.__dlTry || {};
           var gaveUp = function(k){ tr[k] = (tr[k] || 0) + 1; return tr[k] >= 2; };
-          if (!ok.cat) { ok.cat = await dsCategory(); if (ok.cat) await sleep(1000); else if (pass >= 8) ok.cat = 'skip'; }
-          if (!ok.cond && data.cond.length) {
+          // Picking a category makes Depop clear Condition and Brand, so the category goes first
+          // and anything that got cleared afterwards is filled again.
+          if (!ok.cat) {
+            ok.cat = await dsCategory();
+            if (ok.cat) { await sleep(1200); ok.cond = false; ok.brand = false; tr.cond = 0; }
+            else if (pass >= 8) ok.cat = 'skip';
+          }
+          if (ok.cond === true && !dsHas('condition', data.cond)) { ok.cond = false; DiaLister.log('Condition was cleared by Depop — filling it again'); }
+          if (ok.brand === true && !dsValue('brand')) { ok.brand = false; DiaLister.log('Brand was cleared by Depop — filling it again'); }
+          var waitCat = !ok.cat && pass < 8; // give Depop's suggestion time to show up first
+          if (!waitCat && !ok.cond && data.cond.length) {
             ok.cond = await dsPick('condition', data.cond, false);
             if (ok.cond) DiaLister.log('Condition set');
             else if (gaveUp('cond')) { ok.cond = 'skip'; DiaLister.log('Condition: couldn\'t pick ' + data.cond[0] + ' — pick it yourself'); }
           }
-          if (!ok.brand && (data.brand || (data.brands && data.brands.length))) { ok.brand = await dsBrand(); if (!ok.brand) ok.brand = 'skip'; }
+          if (!waitCat && !ok.brand && (data.brand || (data.brands && data.brands.length))) { ok.brand = await dsBrand(); if (!ok.brand) ok.brand = 'skip'; }
           if (!ok.ship && data.ship && dsInput('shippingMethods')) {
             ok.ship = await dsPick('shippingMethods', [data.ship], false);
             if (ok.ship) DiaLister.log('Package size set');
@@ -1082,7 +1091,10 @@ object Marketplaces {
             else if (pass === 3) DiaLister.log('Quantity: field not found (set it to ' + data.qty + ' on Depop)');
           }
         }
-        if ((ok.cond || !data.cond.length) && (!data.depop || ((ok.brand || !data.brand) && (ok.ship || !data.ship) && (ok.sku || !data.sku) && ok.cat))) break;
+        if ((ok.cond || !data.cond.length) && (!data.depop || ((ok.brand || !data.brand) && (ok.ship || !data.ship) && (ok.sku || !data.sku) && ok.cat))) {
+          if (!data.depop || ok.confirmed) break;
+          ok.confirmed = true; // one more look in a few seconds, in case Depop cleared something
+        } else ok.confirmed = false;
       } catch (e) { DiaLister.log('extras error ' + e); }
     }
   }
