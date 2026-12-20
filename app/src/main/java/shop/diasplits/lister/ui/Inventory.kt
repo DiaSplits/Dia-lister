@@ -183,9 +183,20 @@ fun InventoryScreen(
         if (syncing) return
         syncing = true
         scope.launch {
-            // Look for a new version of the app at the same time.
-            val upd = async(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) }.getOrNull() }
-            lastMsg = try { SyncEngine.run(ctx, quick = true) } catch (e: Exception) { "Check failed: ${e.message}" }
+            // First: is there a newer DiaLister? Shown right away, before the sale checks start.
+            lastMsg = "Checking for app updates…"
+            val upd = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Updater.check(ctx) } }
+            val found = upd.getOrNull()
+            update = found
+            val updMsg = when {
+                found != null -> "Update ${found.versionName} is ready!"
+                upd.isFailure -> "Update check failed: ${upd.exceptionOrNull()?.message}"
+                else -> "App is up to date."
+            }
+            shop.diasplits.lister.ActivityLog.add("check", updMsg)
+            if (found != null) showUpdate = true
+            lastMsg = "$updMsg Checking for sales…"
+            lastMsg = (try { SyncEngine.run(ctx, quick = true) } catch (e: Exception) { "Check failed: ${e.message}" }) + " · " + updMsg
             // Buyer names and shipping labels for anything waiting to ship (from your sale emails).
             if (shop.diasplits.lister.InvoiceMail.configured(store)) {
                 val got = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.InvoiceMail.matchSaleEmails(ctx) } }
@@ -203,10 +214,6 @@ fun InventoryScreen(
                     withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.Delivery.checkEmails(ctx) } }
                 }
             }
-            val found = upd.await()
-            update = found
-            if (found != null) { lastMsg += " · Update ${found.versionName} is ready!"; showUpdate = true }
-            else lastMsg += " · App is up to date."
             syncing = false
         }
     }
