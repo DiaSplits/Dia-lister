@@ -470,7 +470,7 @@ object Marketplaces {
         val cond = org.json.JSONArray(conditionLabels(p, item.condition)).toString()
         val brand = JSONObject.quote(if (p == Platform.DEPOP) item.brand else "")
         // Depop: if the brand isn't in Depop's list, fall back to Sega or FuRyu for figures (FuRyu first if the title says FuRyu).
-        val brands = org.json.JSONArray(if (p != Platform.DEPOP) emptyList() else buildList {
+        val brands = org.json.JSONArray(if (p != Platform.DEPOP) emptyList<String>() else buildList<String> {
             if (item.brand.isNotBlank()) add(item.brand)
             if (vintedSize(item).isNotBlank()) {
                 val fb = if (item.title.contains("furyu", true)) listOf("FuRyu", "Sega") else listOf("Sega", "FuRyu")
