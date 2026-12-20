@@ -426,6 +426,13 @@ object Marketplaces {
                 "poor" -> listOf("Poor")
                 else -> emptyList()
             }
+            Platform.VINTED -> when (k) {
+                "new" -> listOf("New with tags", "New without tags")
+                "like new" -> listOf("Very good")
+                "good" -> listOf("Good")
+                "fair", "poor" -> listOf("Satisfactory")
+                else -> emptyList()
+            }
             // Other sites: the app doesn't pick condition for you (avoids opening their menus).
             else -> emptyList()
         }
@@ -442,6 +449,13 @@ object Marketplaces {
             small.containsMatchIn(t) -> "Small"
             else -> "Medium"
         }
+    }
+
+    /** Vinted size for things that don't come in sizes (figures, plush, keychains). Blank = leave it to you. */
+    fun vintedSize(item: Item): String {
+        val t = (item.category + " " + item.title + " " + item.tagName).lowercase()
+        val oneSize = Regex("figure|figurine|nendoroid|statue|plush|prize|pop up parade|luminasta|figma|scale|noodle stopper|keychain|key chain|keyring|acrylic|charm|badge|stand")
+        return if (oneSize.containsMatchIn(t)) "One size" else ""
     }
 
     fun fillScript(p: Platform, item: Item, smartPricingOff: Boolean = false): String {
@@ -461,6 +475,7 @@ object Marketplaces {
   if (window.__dlRunning) return; window.__dlRunning = true;
   var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}, sku: $sku,
               cond: $cond, brand: $brand, ship: $ship, depop: ${p == Platform.DEPOP}, vinted: ${p == Platform.VINTED},
+              size: ${JSONObject.quote(if (p == Platform.VINTED) vintedSize(item) else "")},
               qty: ${if (p == Platform.DEPOP && item.quantity > 1) "\"${item.quantity}\"" else "\"\""}};
   // Photos are added once per page, even if this script runs again.
   var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0 || !!window.__dlPhotosDone};
@@ -859,15 +874,64 @@ object Marketplaces {
     DiaLister.log('Category set from Depop\'s suggestion: ' + name);
     return true;
   }
+  // Vinted: Size and Condition are buttons (#size, #condition) that open a picker. Open one, tap the
+  // choice, check the button now shows it, and always close the picker. One failure stops all Vinted pickers.
+  function vintedShown(id){ var b = document.getElementById(id); return b ? norm(b.innerText || b.textContent) : ''; }
+  function vintedOverlay(){
+    var ds = document.querySelectorAll('[role=dialog],[aria-modal=true]');
+    for (var i = 0; i < ds.length; i++) if (visible(ds[i])) return ds[i];
+    return null;
+  }
+  async function vintedClose(){
+    for (var i = 0; i < 3; i++) {
+      var d = vintedOverlay(); if (!d) return;
+      closeMenus(); document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true}));
+      await sleep(400); if (!vintedOverlay()) return;
+      var x = d.querySelector('[aria-label*=lose],[aria-label*=ack],[data-testid*=close],[data-testid*=back]');
+      if (x) { x.click(); await sleep(400); }
+    }
+    if (vintedOverlay()) DiaLister.log('Vinted picker stayed open — tap outside it or press back');
+  }
+  async function vintedPick(id, cands, name){
+    var b = document.getElementById(id); if (!b) return false;
+    var has = function(){ var t = vintedShown(id); return cands.some(function(c){ return norm(c) === t; }); };
+    if (has()) { DiaLister.log(name + ' set'); return true; }
+    if (window.__dlVintedStop || userBusy() || vintedOverlay()) return false;
+    b.scrollIntoView({block: 'center'}); b.click(); await sleep(700);
+    var opt = await waitFor(function(){
+      var o = findText(cands, document, '[role=option],[role=radio],[role=button],li,label,button,div,span');
+      return o && o !== b && !b.contains(o) ? o : null;
+    }, 3000);
+    if (opt) {
+      clickEl(opt); await sleep(700);
+      if (!has()) { tapEl(opt); await sleep(700); }
+    }
+    var ok = has();
+    await vintedClose();
+    if (ok) { DiaLister.log(name + ' set'); return true; }
+    window.__dlVintedStop = true;
+    DiaLister.log(name + ': ' + (opt ? 'didn\'t take' : 'no "' + cands[0] + '" option') + ' — pick it yourself');
+    return false;
+  }
+
   // Runs on its own (not tied to the main fill), in a few passes because these fields can appear late.
   async function extras(){
     var ok = window.__dlOk = window.__dlOk || {};
-    for (var pass = 0; pass < 6; pass++) {
+    for (var pass = 0; pass < (data.vinted ? 12 : 6); pass++) {
       try {
         await sleep(pass === 0 ? 1500 : 4000);
         if (dismissPopups()) await sleep(800);
-        if (!data.cond.length && !data.depop) break; // nothing extra to fill on this site
+        if (!data.cond.length && !data.depop && !(data.vinted && data.size)) break; // nothing extra to fill on this site
         if (userBusy()) continue;
+        if (data.vinted) {
+          // Sizes depend on the category, so wait until Vinted has picked one.
+          var catTxt = vintedShown('category');
+          if (!catTxt || catTxt.indexOf('select') === 0) continue;
+          if (!ok.size && data.size) ok.size = await vintedPick('size', [data.size], 'Size');
+          if (!ok.cond && data.cond.length) ok.cond = await vintedPick('condition', data.cond, 'Condition');
+          if (((ok.size || !data.size) && (ok.cond || !data.cond.length)) || window.__dlVintedStop) break;
+          continue;
+        }
         if (data.depop && !ok.more) {
           var more = findText(['More info', 'Item info', 'Additional info', 'Add more info', 'Add more details', 'More details', 'Show more'], document, 'button,[role=button],a,summary');
           if (more) { clickEl(more); ok.more = true; await sleep(700); }

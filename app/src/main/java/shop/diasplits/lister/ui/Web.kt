@@ -135,7 +135,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
     fun inject(manual: Boolean = false) {
         val js = fillJs ?: return
         if (manual) {
-            webView?.evaluateJavascript("window.__dlRunning=false;window.__dlExtras=false;window.__dlOk={};", null)
+            webView?.evaluateJavascript("window.__dlRunning=false;window.__dlExtras=false;window.__dlOk={};window.__dlVintedStop=false;", null)
             fieldStatus.clear()
         }
         webView?.evaluateJavascript("window.__dlTries=0;", null)
@@ -237,6 +237,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                                 if (p == Platform.DEPOP && item.brand.isNotBlank()) add("Brand" to item.brand)
                                 Marketplaces.conditionLabels(p, item.condition).firstOrNull()?.let { add("Condition" to it) }
                                 if (p == Platform.DEPOP) add("Size" to Marketplaces.parcelSize(item))
+                                if (p == Platform.VINTED) Marketplaces.vintedSize(item).takeIf { it.isNotBlank() }?.let { add("Size" to it) }
                                 if (item.price.isNotBlank()) add("Price" to item.price)
                             }
                             Row(
@@ -307,7 +308,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                                 // "Condition set" / "Brand: field not found" -> checklist in the banner
                                 // Only a choice the page shows as kept counts as ✓ (typing into a search box doesn't).
                                 val name = msg.substringBefore(":").substringBefore(" set").trim()
-                                if (name in listOf("Category", "Condition", "Brand", "Package size", "SKU", "Price")) fieldStatus[name] = msg.contains(" set")
+                                if (name in listOf("Category", "Size", "Condition", "Brand", "Package size", "SKU", "Price")) fieldStatus[name] = msg.contains(" set")
                             }) { t, d, pr, ph ->
                                 fun m(b: Boolean) = if (b) "✓" else "…"
                                 progress = "Filled in: ${m(t)} title  ${m(d)} description  ${m(pr)} price  ${m(ph)} photos"
