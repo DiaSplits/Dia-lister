@@ -260,7 +260,7 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                             }
                         }
                         Text(
-                            "Tap a chip to copy it. Pick category and anything not ticked, then post. Afterwards, open the new listing so the app saves its link.",
+                            "Tap a chip to copy it. Pick anything without a ✓ (or with ✗), then post. Afterwards, open the new listing so the app saves its link.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -305,8 +305,9 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
                             // Depop takes at most 8 photos; the rest would block posting.
                             PhotoBridge((item?.photos ?: emptyList()).let { ph -> if (p == Platform.DEPOP) ph.take(8) else ph }, onLog = { msg ->
                                 // "Condition set" / "Brand: field not found" -> checklist in the banner
-                                val name = msg.substringBefore(":").substringBefore(" set").substringBefore(" typed").trim()
-                                if (name in listOf("Condition", "Brand", "Package size", "SKU")) fieldStatus[name] = msg.contains(" set") || msg.contains(" typed")
+                                // Only a choice the page shows as kept counts as ✓ (typing into a search box doesn't).
+                                val name = msg.substringBefore(":").substringBefore(" set").trim()
+                                if (name in listOf("Category", "Condition", "Brand", "Package size", "SKU", "Price")) fieldStatus[name] = msg.contains(" set")
                             }) { t, d, pr, ph ->
                                 fun m(b: Boolean) = if (b) "✓" else "…"
                                 progress = "Filled in: ${m(t)} title  ${m(d)} description  ${m(pr)} price  ${m(ph)} photos"

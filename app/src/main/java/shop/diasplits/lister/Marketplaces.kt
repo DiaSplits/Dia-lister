@@ -460,7 +460,7 @@ object Marketplaces {
 (function(){
   if (window.__dlRunning) return; window.__dlRunning = true;
   var data = {title: $t, desc: $d, price: $pr, n: $n, smartOff: ${smartPricingOff && p == Platform.MERCARI}, sku: $sku,
-              cond: $cond, brand: $brand, ship: $ship, depop: ${p == Platform.DEPOP},
+              cond: $cond, brand: $brand, ship: $ship, depop: ${p == Platform.DEPOP}, vinted: ${p == Platform.VINTED},
               qty: ${if (p == Platform.DEPOP && item.quantity > 1) "\"${item.quantity}\"" else "\"\""}};
   // Photos are added once per page, even if this script runs again.
   var done = {title: !data.title, desc: !data.desc, price: !data.price, photos: data.n == 0 || !!window.__dlPhotosDone};
@@ -556,7 +556,11 @@ object Marketplaces {
     }
     if (!done.title) { var t = find('input', /title|what are you selling|item name|name/); if (t && setVal(t, data.title)) done.title = true; }
     if (!done.desc) { var d = find('textarea', /desc|tell|about|detail/) || document.querySelector('textarea'); if (d && setVal(d, data.desc)) done.desc = true; }
-    if (!done.price) { var p = find('input', /price|amount/); if (p && setVal(p, data.price)) done.price = true; }
+    if (!done.price) {
+      var p = find('input', /price|amount/);
+      if (p && setVal(p, data.price)) { done.price = true; DiaLister.log('Price set'); }
+      else if (!p && data.vinted && done.photos && done.title) priceRow();
+    }
     if (!done.photos && !window.__dlPhotosDone) {
       var f = document.querySelector('input[type=file]');
       if (f) {
@@ -577,6 +581,31 @@ object Marketplaces {
     if (window.__dlTries < 45) setTimeout(tick, 1000); else window.__dlRunning = false;
   }
 
+  // Vinted: when Price is a row you tap (opens a box to type in) rather than a text field.
+  async function priceRow(){
+    if (window.__dlPriceBusy || userBusy() || (window.__dlPriceTries || 0) >= 3) return;
+    window.__dlPriceBusy = true; window.__dlPriceTries = (window.__dlPriceTries || 0) + 1;
+    try {
+      var row = findText(['Price'], document, 'button,[role=button],a,li,label,div,span');
+      if (!row) return;
+      tapEl(row); await sleep(800);
+      var inp = await waitFor(function(){
+        var a = document.activeElement;
+        return find('input', /price|amount/) ||
+          (a && a.tagName === 'INPUT' && a.type !== 'file' && a.type !== 'checkbox' ? a : null) ||
+          document.querySelector('[role=dialog] input[inputmode=decimal],[role=dialog] input[inputmode=numeric],[role=dialog] input[type=number],[role=dialog] input[type=text]');
+      }, 3000);
+      if (!inp) { closeMenus(); DiaLister.log('Price: tapped the Price row but no box opened'); return; }
+      typeInto(inp, data.price); await sleep(400);
+      var dlg = inp.closest('[role=dialog],[aria-modal=true]') || document;
+      var okBtn = findText(['Done', 'Save', 'Confirm', 'Apply', 'Set price', 'OK', 'Continue'], dlg, 'button,[role=button]');
+      if (okBtn) { tapEl(okBtn); await sleep(500); }
+      else inp.dispatchEvent(new Event('change', {bubbles: true}));
+      done.price = true; DiaLister.log('Price set');
+    } catch (e) { DiaLister.log('Price error ' + e); }
+    finally { window.__dlPriceBusy = false; }
+  }
+
   // ---------- choices: condition, brand, package size, extra info (found by their labels) ----------
   function norm(s){ return (s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
   // Notice when you touch the page so the autofill doesn't open menus while you're using it.
@@ -591,7 +620,10 @@ object Marketplaces {
       a.dispatchEvent(new KeyboardEvent(t, {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true}));
     });
   }
-  function visible(el){ var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+  function visible(el){
+    var r = el.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false;
+    var cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.opacity !== '0';
+  }
   function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
   async function waitFor(fn, ms){ var end = Date.now() + ms; while (Date.now() < end) { var v = fn(); if (v) return v; await sleep(250); } return null; }
   function clickEl(el){
@@ -659,16 +691,65 @@ object Marketplaces {
       if (re.test(norm(attrs(e) + ' ' + (e.tagName === 'BUTTON' ? (e.innerText || '') : '')))) return e;
     }
     var lab = labelEl(re); if (!lab) return null;
-    var sc = scopeOf(lab, 3);
-    return sc.querySelector('select,[role=combobox],[aria-haspopup],input:not([type=checkbox]):not([type=radio]):not([type=file]),button');
+    if (lab.htmlFor) { var f = document.getElementById(lab.htmlFor); if (f) return f; }
+    // The first field after the label, looking a little wider each time.
+    var sel = 'select,[role=combobox],[aria-haspopup],input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),button';
+    for (var up = 1; up <= 4; up++) {
+      var fs = scopeOf(lab, up).querySelectorAll(sel);
+      for (var k = 0; k < fs.length; k++) {
+        if (visible(fs[k]) && (lab.compareDocumentPosition(fs[k]) & Node.DOCUMENT_POSITION_FOLLOWING)) return fs[k];
+      }
+    }
+    return null;
   }
-  // Did the field keep the choice? Reads the field with any open menu taken out.
+  // The box around one field: grows up from the field until the next step would take in another field.
+  var FIELDS = 'input:not([type=hidden]):not([type=file]),select,textarea,[role=combobox],button[aria-haspopup]';
+  function fieldBox(c){
+    var box = c;
+    for (var i = 0; i < 5 && box.parentElement; i++) {
+      var up = box.parentElement, n = 0, fs = up.querySelectorAll(FIELDS);
+      for (var j = 0; j < fs.length; j++) if (visible(fs[j])) n++;
+      if (n > 1) break;
+      box = up;
+    }
+    return box;
+  }
+  // What the field shows as picked: menus, labels, placeholders and search text left out.
+  function shownValue(re){
+    var c = control(re); if (!c) return '';
+    var fb = fieldBox(c);
+    // Searchable drop-downs (like Depop's) keep the picked value in its own element.
+    var sv = fb.querySelector('[class*=singleValue],[class*=single-value],[class*=SingleValue]');
+    if (sv && visible(sv)) return norm(sv.textContent);
+    var ph = fb.querySelector('[class*=laceholder]');
+    if (ph && visible(ph)) return '';
+    var sc = fb.cloneNode(true);
+    [].slice.call(sc.querySelectorAll('[role=listbox],[role=option],[role=menu],[role=menuitem],ul,select,option,label,button,[class*=-menu],[class*=Menu],[class*=laceholder]'))
+      .forEach(function(n){ n.remove(); });
+    var txt = norm(sc.textContent || '');
+    // Leave out the field's own name ("Category") if it sits in the same box.
+    var lt = labelEl(re), l = lt ? norm(lt.innerText || lt.textContent) : '';
+    if (l && txt.indexOf(l) === 0) txt = txt.slice(l.length).trim();
+    // A plain text box holds its value; a search box only holds what was typed, which isn't a choice.
+    var search = c.getAttribute('role') === 'combobox' || c.hasAttribute('aria-autocomplete') || c.hasAttribute('aria-expanded');
+    if (c.tagName === 'INPUT' && !search) txt += ' ' + (c.value || '');
+    if (c.tagName === 'SELECT' && c.selectedIndex >= 0 && c.value) txt += ' ' + c.options[c.selectedIndex].text;
+    return norm(txt);
+  }
+  function esc(s){ return s.split('').map(function(ch){ return '.*+?^$(){}|[]\\/'.indexOf(ch) >= 0 ? '\\' + ch : ch; }).join(''); }
+  // Did the field keep the choice? Whole-word match on what the field shows.
   function chosen(re, cands){
-    var c = control(re), lab = labelEl(re) || c; if (!lab) return false;
-    var sc = scopeOf(lab, 3).cloneNode(true);
-    [].slice.call(sc.querySelectorAll('[role=listbox],[role=option],[role=menu],[role=menuitem],ul')).forEach(function(n){ n.remove(); });
-    var txt = norm(sc.textContent + ' ' + (c && c.value ? c.value : ''));
-    return cands.some(function(x){ var n = norm(x); return n && txt.indexOf(n) >= 0; });
+    var txt = shownValue(re); if (!txt) return false;
+    return cands.some(function(x){ var n = norm(x); return n && new RegExp('(^|[^a-z0-9])' + esc(n) + '(${'$'}|[^a-z0-9])').test(txt); });
+  }
+  // Was a button/radio-style choice switched on? null when the page doesn't say.
+  function isOn(el){
+    var t = el.closest('[role=radio],[aria-checked],[aria-pressed],[aria-selected],label') || el;
+    var a = t.getAttribute('aria-checked') || t.getAttribute('aria-pressed') || t.getAttribute('aria-selected');
+    if (a) return a === 'true';
+    var i = t.querySelector && t.querySelector('input[type=radio],input[type=checkbox]');
+    if (!i && t.htmlFor) i = document.getElementById(t.htmlFor);
+    return i ? !!i.checked : null;
   }
   // Pick with the keyboard: type (if it's a search box) or arrow through the list, then Enter.
   async function byKeyboard(re, cands){
@@ -676,16 +757,14 @@ object Marketplaces {
     var inp = c.tagName === 'INPUT' ? c : (c.querySelector ? c.querySelector('input') : null);
     var target = inp || c;
     target.focus();
-    if (inp && !inp.readOnly) {
-      typeInto(inp, cands[0]); await sleep(600);
-      key(inp, 'ArrowDown', 40); await sleep(250); key(inp, 'Enter', 13); await sleep(500);
-      if (chosen(re, cands)) return true;
-    }
-    key(target, 'ArrowDown', 40); await sleep(400);
+    var typed = false;
+    if (inp && !inp.readOnly) { typeInto(inp, cands[0]); await sleep(700); typed = true; }
+    else { key(target, 'ArrowDown', 40); await sleep(400); }
     for (var i = 0; i < 15; i++) {
       var id = target.getAttribute('aria-activedescendant');
       var act = (id && document.getElementById(id)) ||
-        document.querySelector('[role=option][aria-selected=true],[role=option][data-highlighted],[role=option][data-focus],[role=option][class*=ocus],[role=option][class*=ighlight]');
+        document.querySelector('[role=option][aria-selected=true],[role=option][data-highlighted],[role=option][data-focus],[role=option][class*=ocus],[role=option][class*=ighlight],[class*=option--is-focused],[class*=option][class*=is-focused]');
+      if (!act && typed && i === 0) { key(target, 'ArrowDown', 40); await sleep(250); continue; }
       var t = act ? norm(act.innerText || act.textContent) : '';
       if (t && cands.some(function(x){ var n = norm(x); return t === n || t.indexOf(n) === 0; })) {
         key(target, 'Enter', 13); await sleep(500);
@@ -720,9 +799,14 @@ object Marketplaces {
     }
     // Option buttons shown right on the form (like Mercari's condition)
     var direct = findText(cands, scopeOf(lab, 4), 'button,[role=radio],label,[role=option],li,div,span');
-    if (direct && direct !== lab) {
+    if (direct && direct !== lab && !(c && c.contains(direct))) {
       if (optionLike(direct)) return await pick(re, cands, name, direct); // a menu that was already open
-      clickEl(direct); DiaLister.log(name + ' set'); return true;
+      if (!data.depop || /^(BUTTON|LABEL)${'$'}/.test(direct.tagName) || direct.closest('[role=radio],button,label')) {
+        clickEl(direct); await sleep(300);
+        var on = isOn(direct);
+        if (on === false) { tapEl(direct); await sleep(300); on = isOn(direct); }
+        if (on !== false) { DiaLister.log(name + ' set'); return true; }
+      }
     }
     // A drop-down: open it, pick the option, check it stuck. Never while you're tapping the page yourself.
     if (c && !userBusy()) {
@@ -736,16 +820,44 @@ object Marketplaces {
     }
     DiaLister.log(name + ': option not found'); return false;
   }
+  // An option in the open menu (not the search box's own echo of what was typed): exact match first.
+  function menuOption(cands, inp){
+    var sel = '[role=option],[id*=-option-],[class*=option],[role=listbox] li,[role=listbox] div';
+    var o = findText(cands, document, sel);
+    if (o && inp && inp.parentElement && (inp.parentElement.contains(o) || o.contains(inp))) o = null;
+    return o;
+  }
   async function brand(){
     if (!data.brand) return true;
-    var inp = await waitFor(function(){ var c = control(/brand/); return c && c.tagName === 'INPUT' ? c : (c ? c : null); }, 6000);
-    if (!inp) { DiaLister.log('Brand: field not found'); return false; }
-    if (inp.tagName !== 'INPUT') { clickEl(inp); await sleep(400); inp = document.activeElement && document.activeElement.tagName === 'INPUT' ? document.activeElement : (control(/brand|search/) || inp); }
-    if (inp.tagName === 'INPUT') { inp.focus(); setVal(inp, data.brand); }
-    var opt = await waitFor(function(){ return findText([data.brand], document, '[role=option],li,button,div,span'); }, 3000);
-    if (opt && opt !== inp) { clickEl(opt); DiaLister.log('Brand set'); return true; }
-    if (inp.tagName === 'INPUT') { inp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); DiaLister.log('Brand typed'); return true; }
+    var re = /brand/;
+    var c = await waitFor(function(){ return control(re); }, 6000);
+    if (!c) { DiaLister.log('Brand: field not found'); return false; }
+    if (chosen(re, [data.brand])) { DiaLister.log('Brand set'); return true; }
+    if (userBusy()) return false;
+    var inp = c.tagName === 'INPUT' ? c : (c.querySelector ? c.querySelector('input') : null);
+    if (!inp) { tapEl(c); await sleep(400); var a = document.activeElement; inp = a && a.tagName === 'INPUT' ? a : null; }
+    if (!inp) { DiaLister.log('Brand: no search box'); return false; }
+    typeInto(inp, data.brand); await sleep(900);
+    var opt = await waitFor(function(){ return menuOption([data.brand], inp); }, 3000);
+    if (opt) return await pick(re, [data.brand], 'Brand', opt);
+    if (await byKeyboard(re, [data.brand])) { DiaLister.log('Brand set'); return true; }
+    closeMenus();
+    DiaLister.log('Brand: "' + data.brand + '" isn\'t in the list — pick it yourself');
     return false;
+  }
+  // Depop: take its suggested category (shown once it has looked at the photos) if none is picked yet.
+  async function category(){
+    var re = /^category${'$'}/;
+    if (!control(re) && !labelEl(re)) return false;
+    if (shownValue(re)) { DiaLister.log('Category set'); return true; }
+    var lab = labelEl(/^suggested${'$'}/); if (!lab || userBusy()) return false;
+    var btn = null;
+    for (var up = 1; up <= 3 && !btn; up++) btn = scopeOf(lab, up).querySelector('button,[role=button]');
+    if (!btn) return false;
+    var name = (btn.innerText || '').replace(/^\s*\+\s*/, '').trim();
+    tapEl(btn); await sleep(800);
+    DiaLister.log('Category set from Depop\'s suggestion: ' + name);
+    return true;
   }
   // Runs on its own (not tied to the main fill), in a few passes because these fields can appear late.
   async function extras(){
@@ -760,6 +872,7 @@ object Marketplaces {
           var more = findText(['More info', 'Item info', 'Additional info', 'Add more info', 'Add more details', 'More details', 'Show more'], document, 'button,[role=button],a,summary');
           if (more) { clickEl(more); ok.more = true; await sleep(700); }
         }
+        if (data.depop && !ok.cat) { ok.cat = await category(); if (ok.cat) await sleep(800); }
         if (!ok.cond && data.cond.length) ok.cond = await choose(/^condition|item condition|condition$/, data.cond, 'Condition');
         if (data.depop) {
           if (!ok.brand && data.brand) ok.brand = await brand();
@@ -775,7 +888,7 @@ object Marketplaces {
             else if (pass === 3) DiaLister.log('Quantity: field not found (set it to ' + data.qty + ' on Depop)');
           }
         }
-        if ((ok.cond || !data.cond.length) && (!data.depop || ((ok.brand || !data.brand) && (ok.ship || !data.ship) && (ok.sku || !data.sku)))) break;
+        if ((ok.cond || !data.cond.length) && (!data.depop || ((ok.brand || !data.brand) && (ok.ship || !data.ship) && (ok.sku || !data.sku) && ok.cat))) break;
       } catch (e) { DiaLister.log('extras error ' + e); }
     }
   }
