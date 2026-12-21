@@ -80,16 +80,65 @@ object ThankYouCard {
     fun pick(ctx: Context, t: ShipTask): Pick {
         val shows = upcoming(ctx)
         if (shows.isEmpty()) return Pick(null, null)
-        val home = (if (t.place.isNotBlank()) geo(ctx, t.place) else null)
+        val home = realPlace(t).takeIf { it.isNotBlank() }?.let { geo(ctx, it) }
             ?: return Pick(shows.first(), null)
         val near = shows.mapNotNull { s -> geo(ctx, s.location)?.let { s to miles(home, it) } }.minByOrNull { it.second }
             ?: return Pick(shows.first(), null)
         return Pick(near.first, near.second.toInt())
     }
 
-    fun firstName(t: ShipTask): String =
-        t.buyer.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+    // Stand-ins the app saves when a sale email has no real name or town.
+    private val FAKE_BUYER = Regex("^(\\w+ buyer|unknown)${'$'}", RegexOption.IGNORE_CASE)
+    fun realBuyer(t: ShipTask): String = t.buyer.trim().takeUnless { it.isBlank() || FAKE_BUYER.matches(it) }.orEmpty()
+    fun realPlace(t: ShipTask): String = t.place.trim().takeUnless {
+        it.isBlank() || it.startsWith("tracking", true) || it.equals("label added by hand", true)
+    }.orEmpty()
+
+    // Buyer usernames from sale notifications: "hayley2614 Sold! …" (Vinted), "…sold an item to @gengarzzz" (Depop).
+    private val NOTE_USER = listOf(
+        "Vinted" to Regex("^\\s*([A-Za-z0-9._-]{2,30}) (?:Sold!|Shipping label ready)"),
+        "Depop" to Regex("sold an item to @([A-Za-z0-9._-]{2,30})"),
+    )
+    private const val K_USERS = "sale_usernames"
+
+    /** Called for every marketplace notification; keeps buyer usernames from sale ones. */
+    fun rememberBuyer(ctx: Context, app: String, time: Long, text: String) {
+        val u = NOTE_USER.firstOrNull { it.first == app }?.second?.find(text)?.groupValues?.get(1) ?: return
+        val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val a = runCatching { org.json.JSONArray(prefs.getString(K_USERS, "[]")) }.getOrDefault(org.json.JSONArray())
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { if (it.optString("u") == u && it.optString("p") == app && Math.abs(it.optLong("t") - time) < 3_600_000) return }
+        val keep = org.json.JSONArray()
+        val start = maxOf(0, a.length() - 79)
+        for (i in start until a.length()) keep.put(a.get(i))
+        keep.put(org.json.JSONObject().put("p", app).put("u", u).put("t", time))
+        prefs.edit().putString(K_USERS, keep.toString()).apply()
+    }
+
+    /** The buyer's username for this sale: the sale notification closest in time (within 6 hours). */
+    fun username(ctx: Context, t: ShipTask): String {
+        val re = NOTE_USER.firstOrNull { it.first.equals(t.platform, true) }?.second ?: return ""
+        val hits = mutableListOf<Pair<Long, String>>()
+        val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        runCatching { org.json.JSONArray(prefs.getString(K_USERS, "[]")) }.getOrNull()?.let { a ->
+            for (i in 0 until a.length()) a.optJSONObject(i)?.let { o ->
+                if (o.optString("p").equals(t.platform, true)) hits += o.optLong("t") to o.optString("u")
+            }
+        }
+        // Older sales: read them back out of the Activity log ("Vinted notification: hayley2614 Sold! …").
+        val tag = "${t.platform} notification: "
+        ActivityLog.entries.value.forEach { e ->
+            if (e.text.startsWith(tag, true)) re.find(e.text.substring(tag.length))?.let { hits += e.time to it.groupValues[1] }
+        }
+        return hits.filter { Math.abs(it.first - t.soldAt) < 6 * 3_600_000L }
+            .minByOrNull { Math.abs(it.first - t.soldAt) }?.second.orEmpty()
+    }
+
+    /** First name from the label/sale email, else the buyer's account name, else blank. */
+    fun displayName(ctx: Context, t: ShipTask): String {
+        val first = realBuyer(t).split(Regex("\\s+")).firstOrNull().orEmpty()
             .replaceFirstChar { it.uppercase() }.takeIf { it.length in 2..20 && !it.contains("@") }.orEmpty()
+        return first.ifBlank { username(ctx, t) }
+    }
 
     fun dates(s: ShowEvent): String {
         val inp = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -128,7 +177,7 @@ object ThankYouCard {
         c.drawColor(Color.WHITE)
         var y = 16f
         logo(ctx)?.let { c.drawBitmap(it, null, RectF(w / 2 - 38, y, w / 2 + 38, y + 76), greyLogo); y += 84 }
-        val name = firstName(t)
+        val name = displayName(ctx, t)
         y = text(c, if (name.isNotBlank()) "Thank you, $name!" else "Thank you!", m, y, tw, 22f, bold = true) + 4
         y = text(c, "Your order was packed with love by Dia Splits. We hope you enjoy it!", m, y, tw, 11f) + 12
         val line = Paint().apply { color = Color.BLACK; strokeWidth = 1.2f }
@@ -172,7 +221,7 @@ object ThankYouCard {
         val q = 96
         c.drawBitmap(qr(q), w - q - 10f, h - q - 10f, null)
         val tw = w - 20
-        val name = firstName(t)
+        val name = displayName(ctx, t)
         var y = 8f
         y = text(c, if (name.isNotBlank()) "Thank you, $name!" else "Thank you!", 10f, y, tw, 26f, bold = true, center = false) + 4
         val s = p.show

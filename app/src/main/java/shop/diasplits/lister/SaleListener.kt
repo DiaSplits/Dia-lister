@@ -29,6 +29,8 @@ class SaleListener : NotificationListenerService() {
         val ex = sbn.notification?.extras ?: return
         val text = listOf("android.title", "android.text", "android.bigText", "android.subText")
             .joinToString(" ") { ex.getCharSequence(it)?.toString().orEmpty() }
+        // Remember the buyer's username from sale notifications (for thank-you cards).
+        runCatching { ThankYouCard.rememberBuyer(applicationContext, appName(sbn.packageName), sbn.postTime, text) }
         // "Your item is on its way" / "in transit": tick Shipped on To ship if you haven't yet.
         if (Transit.isTransit(text)) {
             val tkey = "t" + sbn.packageName + sbn.postTime

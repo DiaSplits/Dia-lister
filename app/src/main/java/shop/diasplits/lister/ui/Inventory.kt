@@ -565,7 +565,8 @@ fun InventoryScreen(
     }
     if (showUpdate) update?.let { UpdateDialog(it) { showUpdate = false } }
     cardFor?.let { (t, p) ->
-        val name = shop.diasplits.lister.ThankYouCard.firstName(t)
+        val name = shop.diasplits.lister.ThankYouCard.displayName(ctx, t)
+        val town = shop.diasplits.lister.ThankYouCard.realPlace(t)
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { cardFor = null },
             title = { Text("Thank-you card" + if (name.isNotBlank()) " for $name" else "") },
@@ -578,9 +579,9 @@ fun InventoryScreen(
                         Text(listOf(shop.diasplits.lister.ThankYouCard.dates(s), s.location).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                         Text(
                             when {
-                                p.miles != null -> "Closest upcoming show to ${t.place} (about ${p.miles} miles)."
-                                t.place.isBlank() -> "No buyer town on this order yet, so it's your next show."
-                                else -> "Couldn't place ${t.place} on the map, so it's your next show."
+                                p.miles != null -> "Closest upcoming show to $town (about ${p.miles} miles)."
+                                town.isBlank() -> "No buyer town on this order yet, so it's your next show."
+                                else -> "Couldn't place $town on the map, so it's your next show."
                             },
                             style = MaterialTheme.typography.bodySmall,
                         )
