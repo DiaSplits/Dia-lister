@@ -34,6 +34,28 @@ object KnownCosts {
         Known("840342403059", listOf("albedo"), listOf("cow", "desktop cute"), 1435, "UNiTY Apr 2025"),
     )
 
+    // Buyee W2610094067 (Oct 2026): Madoka Magica movie prize figures, set of 24 (BANPRESTO).
+    // ¥55,732 with shipping, fees and customs, about $14.20 each. Matched by name: every character has its own barcode.
+    private const val MADOKA_CENTS = 1420L
+    private val NOT_FIGURE = Regex("keychain|key chain|acrylic|plush|badge|pin\\b|button|sticker|card|clear file|strap|charm|rubber|towel|poster")
+    private fun isMadokaFigure(item: Item): Boolean {
+        val t = (item.title + " " + item.tagName + " " + item.category).lowercase()
+        return "madoka" in t && !NOT_FIGURE.containsMatchIn(t)
+    }
+
+    /** Once: sets $14.20 on every Madoka figure, replacing whatever was there. */
+    private fun madokaOnce(s: Store): Int {
+        if (s.long("madoka_cost_1420", 0) != 0L) return 0
+        s.setLong("madoka_cost_1420", System.currentTimeMillis())
+        var n = 0
+        for (item in s.items.value.filter { isMadokaFigure(it) && it.costCents != MADOKA_CENTS }) {
+            s.update(item.id) { it.copy(cost = "14.20") }
+            n++
+        }
+        if (n > 0) ActivityLog.add("info", "Set what you paid to $14.20 on $n Madoka figure listing(s) (Buyee W2610094067)")
+        return n
+    }
+
     /** Costs learned from invoices read later (newest wins): barcode → (cents, source). */
     private fun learned(s: Store): Map<String, Pair<Long, String>> = runCatching {
         val o = JSONObject(s.str("known_costs"))
@@ -70,9 +92,14 @@ object KnownCosts {
     fun apply(ctx: Context): Int {
         val s = Store.get(ctx)
         val learnedCosts = learned(s)
-        var n = 0
+        var n = madokaOnce(s)
         for (item in s.items.value) {
             if (item.cost.isNotBlank()) continue
+            if (isMadokaFigure(item)) { // new Madoka listings from the same set
+                s.update(item.id) { it.copy(cost = "14.20") }
+                ActivityLog.add("info", "Filled in cost $14.20 for ${item.title.take(50)} (Buyee W2610094067)")
+                n++; continue
+            }
             val fromInvoice = learnedCosts.entries.firstOrNull { matchesBarcode(item, it.key) }
             if (fromInvoice != null) {
                 val c = fromInvoice.value.first
