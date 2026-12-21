@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
 import shop.diasplits.lister.Http
 import shop.diasplits.lister.Images
 import shop.diasplits.lister.K
@@ -375,21 +376,61 @@ fun WebScreen(store: Store, screen: Screen.Web, onClose: () -> Unit) {
         }
     }
     if (askPosted && p != null && item != null) {
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        // If a link for this site is already on the clipboard (e.g. from the site's Share button), start with it.
+        var link by remember {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+            mutableStateOf(if (Marketplaces.parseListing(p, clip) != null) clip.trim() else "")
+        }
+        var checking by remember { mutableStateOf(false) }
+        var linkErr by remember { mutableStateOf<String?>(null) }
+        fun saveLink() {
+            val text = link.trim()
+            checking = true; linkErr = null
+            scope.launch {
+                val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Marketplaces.resolveListing(p, text) }
+                checking = false
+                if (id != null) {
+                    store.update(item.id) {
+                        it.withListing(p, PlatformListing(ListingState.LISTED, id, Marketplaces.canonicalUrl(p, id)))
+                    }
+                    askPosted = false
+                    onClose()
+                } else linkErr = "That doesn't look like a ${p.label} listing link."
+            }
+        }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { askPosted = false },
             title = { Text("Did it post on ${p.label}?") },
-            text = { Text("The app didn't see the new listing open, so it can't tell. If it posted, you can save its link later with Find listing.") },
+            text = {
+                Column {
+                    Text("The app didn't see the new listing open, so it can't tell. If it posted, paste its link here so the app can watch it for sales.")
+                    OutlinedTextField(
+                        value = link, onValueChange = { link = it; linkErr = null },
+                        label = { Text("Paste the link (optional)") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                    TextButton(onClick = {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { link = it.trim(); linkErr = null }
+                    }) { Text("Paste from clipboard") }
+                    if (checking) Text("Checking the link…", style = MaterialTheme.typography.bodySmall)
+                    linkErr?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !checking, onClick = {
+                    if (link.isNotBlank()) { saveLink(); return@TextButton }
                     askPosted = false
                     store.update(item.id) {
                         it.withListing(p, PlatformListing(ListingState.LISTED, message = "Live, but the app doesn't have the link yet — tap Find listing so it can watch for sales"))
                     }
                     onClose()
-                }) { Text("Yes, it's live") }
+                }) { Text(if (link.isNotBlank()) "Save link" else "Yes, it's live") }
             },
             dismissButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !checking, onClick = {
                     askPosted = false
                     store.update(item.id) {
                         it.withListing(p, PlatformListing(ListingState.ERROR, message = "Didn't post — tap Post to try again"))
