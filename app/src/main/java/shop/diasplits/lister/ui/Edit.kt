@@ -324,15 +324,26 @@ fun EditScreen(
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("🔁 Sold on ${relist.joinToString(" & ") { it.label }} — ${item.quantity} left", fontWeight = FontWeight.Bold, color = Color(0xFF713F12))
                         Text("Post it again so you can keep selling there. Everything fills in like before.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF713F12))
-                        Button(
+                        // Vinted: wait a day after a sale before posting the next identical copy.
+                        val vintedWait = Platform.VINTED in relist && shop.diasplits.lister.Marketplaces.VintedPace.waiting(ctx, itemId)
+                        val ready = if (vintedWait) relist - Platform.VINTED else relist
+                        if (vintedWait) Text(
+                            "Vinted: relist after ${shop.diasplits.lister.Marketplaces.VintedPace.readyText(ctx, itemId)}. Posting the same item again right after a sale can look like spam to Vinted.",
+                            style = MaterialTheme.typography.bodySmall, color = Color(0xFF713F12),
+                        )
+                        if (ready.isNotEmpty()) Button(
                             onClick = {
                                 val it = save()
-                                val targets = relist.filter { p -> canPost(it, p) }
+                                val targets = ready.filter { p -> canPost(it, p) }
                                 if (targets.isNotEmpty()) onPost(itemId, targets)
                             },
                             enabled = busy == null,
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Relist on ${relist.joinToString(" & ") { it.label }}") }
+                        ) { Text("Relist on ${ready.joinToString(" & ") { it.label }}") }
+                        if (vintedWait) androidx.compose.material3.TextButton(
+                            onClick = { val it = save(); if (canPost(it, Platform.VINTED)) onPost(itemId, listOf(Platform.VINTED)) },
+                            enabled = busy == null,
+                        ) { Text("Relist on Vinted anyway") }
                         TextButton(onClick = {
                             store.update(itemId) { cur -> relist.fold(cur) { acc, p -> acc.withListing(p, PlatformListing()) } }
                             relist.forEach { toggles[it] = false }

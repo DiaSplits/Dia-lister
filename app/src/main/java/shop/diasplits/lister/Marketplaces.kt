@@ -458,10 +458,28 @@ object Marketplaces {
         return if (oneSize.containsMatchIn(t)) "One size" else ""
     }
 
+    /** Vinted doesn't use hashtags, and keyword lists can look like spam to its filters: take them out. */
+    fun noHashtags(s: String): String = s.lines()
+        .map { it.replace(Regex("(^|\\s)#[\\p{L}\\p{N}_]+"), "").trimEnd() }
+        .joinToString("\n").replace(Regex("\\n{3,}"), "\n\n").trim()
+
+    /** Wait a day before posting the next copy on Vinted, so identical listings don't go up back to back. */
+    object VintedPace {
+        const val WAIT_MS = 24L * 3600_000
+        private fun key(id: String) = "vinted_sold_" + id
+        fun sold(ctx: android.content.Context, id: String) =
+            Store.get(ctx).setLong(key(id), System.currentTimeMillis())
+        fun readyAt(ctx: android.content.Context, id: String): Long = Store.get(ctx).long(key(id), 0L) + WAIT_MS
+        fun waiting(ctx: android.content.Context, id: String): Boolean = System.currentTimeMillis() < readyAt(ctx, id)
+        fun readyText(ctx: android.content.Context, id: String): String =
+            java.text.SimpleDateFormat("EEE h:mm a", java.util.Locale.US).format(java.util.Date(readyAt(ctx, id)))
+    }
+
     fun fillScript(p: Platform, item: Item, smartPricingOff: Boolean = false): String {
         // Depop has no title field: the title goes at the top of the description.
-        val title = if (p == Platform.DEPOP) "" else item.title
-        val desc = if (p == Platform.DEPOP && item.title.isNotBlank()) item.title + "\n\n" + item.description else item.description
+        val title = if (p == Platform.DEPOP) "" else if (p == Platform.VINTED) noHashtags(item.title) else item.title
+        val desc = if (p == Platform.DEPOP && item.title.isNotBlank()) item.title + "\n\n" + item.description
+            else if (p == Platform.VINTED) noHashtags(item.description) else item.description
         val t = JSONObject.quote(title)
         val d = JSONObject.quote(desc)
         val pr = JSONObject.quote(item.price)
