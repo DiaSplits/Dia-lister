@@ -121,6 +121,44 @@ fun InventoryScreen(
     var shipMsg by remember { mutableStateOf<String?>(null) }
     var labelPage by remember { mutableStateOf<shop.diasplits.lister.ShipTask?>(null) }
     labelPage?.let { LabelPageDialog(it) { labelPage = null } }
+    // "Fix items in this bundle": pick what's really in the package.
+    var fixBundle by remember { mutableStateOf<shop.diasplits.lister.ShipTask?>(null) }
+    fixBundle?.let { fb ->
+        val all by store.items.collectAsState()
+        var picked by remember(fb) { mutableStateOf((listOf(fb.itemId) + fb.alsoItems).filter { !it.startsWith("ext-") }.toSet()) }
+        var q by remember(fb) { mutableStateOf("") }
+        val shown = all.filter { it.id in picked || (!it.sold && (q.isBlank() || (it.title + " " + it.tagName).contains(q.trim(), ignoreCase = true))) }
+            .sortedBy { if (it.id in picked) 0 else 1 }.take(60)
+        AlertDialog(
+            onDismissRequest = { fixBundle = null },
+            title = { Text("Items in this bundle") },
+            text = {
+                Column {
+                    Text("Tick what's really in the package. Ticked items are marked sold; anything you untick goes back in stock.",
+                        style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.material3.OutlinedTextField(q, { q = it }, label = { Text("Search your listings") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        shown.forEach { it0 ->
+                            Row(Modifier.fillMaxWidth().clickable {
+                                picked = if (it0.id in picked) picked - it0.id else picked + it0.id
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(it0.id in picked, { c -> picked = if (c) picked + it0.id else picked - it0.id })
+                                Text(it0.title.take(70), style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(enabled = picked.isNotEmpty(), onClick = {
+                    val ids = picked.toList(); fixBundle = null
+                    scope.launch { shipMsg = shop.diasplits.lister.Bundles.reassign(ctx, fb, ids) }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { fixBundle = null }) { Text("Cancel") } },
+        )
+    }
     // "Attach the right label": a PDF from the marketplace's Download button, or a picture of the label.
     var attachFor by remember { mutableStateOf<shop.diasplits.lister.ShipTask?>(null) }
     val attachLabel = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
@@ -469,6 +507,10 @@ fun InventoryScreen(
                                                     shop.diasplits.lister.Shipping.combine(store, t, o)
                                                 })
                                             }
+                                            if (t.name.startsWith("Bundle")) DropdownMenuItem(text = { Text("Fix items in this bundle") }, onClick = {
+                                                rowMenu = false
+                                                fixBundle = t
+                                            })
                                             DropdownMenuItem(text = { Text("Attach the right label") }, onClick = {
                                                 rowMenu = false
                                                 attachFor = t
