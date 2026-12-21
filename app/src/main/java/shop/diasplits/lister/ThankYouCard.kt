@@ -218,12 +218,15 @@ object ThankYouCard {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(Color.WHITE)
-        val q = 96
+        val q = 92
         c.drawBitmap(qr(q), w - q - 10f, h - q - 10f, null)
-        val tw = w - 20
+        // Logo in the top-right corner, QR code under it.
+        val lg = 64f
+        logo(ctx)?.let { c.drawBitmap(it, null, RectF(w - lg - 14f, 10f, w - 14f, 10f + lg), greyLogo) }
+        val tw = (w - lg - 34).toInt()
         val name = displayName(ctx, t)
         var y = 8f
-        y = text(c, if (name.isNotBlank()) "Thank you, $name!" else "Thank you!", 10f, y, tw, 26f, bold = true, center = false) + 4
+        y = text(c, if (name.isNotBlank()) "Thank you, $name!" else "Thank you!", 10f, y, tw, 23f, bold = true, center = false) + 4
         val s = p.show
         val left = w - q - 30
         if (s != null) {
