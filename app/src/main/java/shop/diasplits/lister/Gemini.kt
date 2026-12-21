@@ -303,6 +303,8 @@ object Gemini {
             """.trimIndent(),
         )
         if (hint.isNotBlank()) sb.append("\nThe seller says: ").append(hint.trim()).append("\n")
+        // Stock you've told me about (from the maker's page): exact names and specs to use if the photos match.
+        sb.append("\n").append(KnownCosts.productFacts()).append("\n")
 
         val notes = store.str(K.STYLE_NOTES)
         if (notes.isNotBlank()) {

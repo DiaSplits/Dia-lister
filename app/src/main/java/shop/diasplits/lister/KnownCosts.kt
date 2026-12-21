@@ -32,7 +32,20 @@ object KnownCosts {
         Known("4582733435480", listOf("aqua"), listOf("perching", "uniform pm"), 1533, "UNiTY Apr 2025"),
         Known("4582733435473", listOf("ruby"), listOf("perching", "uniform pm"), 1533, "UNiTY Apr 2025"),
         Known("840342403059", listOf("albedo"), listOf("cow", "desktop cute"), 1435, "UNiTY Apr 2025"),
+        // NITRO Online Store order (Dec 2026): 15 stands, ¥20,460 + ¥5,400 shipping = ¥25,860, paid $167.56
+        // by PayPal (1 USD = 154.331 JPY). Same price each, so $11.17 each with shipping. Barcodes not known yet.
+        Known("", listOf("pochaco", "acrylic"), listOf("waitress"), 1117, "NITRO Dec 2026"),
+        Known("", listOf("pochaco", "acrylic"), listOf("plump bikini", "bikini"), 1117, "NITRO Dec 2026"),
+        Known("", listOf("pochaco", "acrylic"), listOf("gal ver", "gal ", "tapioca"), 1117, "NITRO Dec 2026"),
     )
+
+    /** What the maker says about stock you've bought (so a listing can be written before it arrives). */
+    fun productFacts(): String = """
+        Stock the seller has bought (use these exact names and specs if the photos show one of them; preorder/arriving soon is fine to mention only if the seller says so):
+        - SUPER POCHACO Acrylic Stand Waitress Ver. — maker NITRO ORIGIN (SUPER SONICO series, NITRO PLUS). 2024 Valentine's illustration by Tsujisanta: Pochaco as a waitress in a pastel yellow maid-style dress, carrying a dessert tray. Released Aug 30, 2024. Before assembly about 100 x 150 x 3 mm; stand about 65 x 134 x 3 mm; base 35 x 35 x 3 mm. Acrylic cutout included. Official, new.
+        - SUPER POCHACO Acrylic Stand Plump Bikini Ver. — maker NITRO ORIGIN. Tsujisanta's illustration for SUPER POCHACO's 2019 birthday: Pochaco in a striped bikini with an orange cropped hoodie, glasses and white thigh-highs. Released Jul 18, 2025. Before assembly about 100 x 150 x 3 mm; stand about 50 x 131 x 3 mm; base 35 x 35 x 3 mm. Acrylic board cutout included. Official, new.
+        - SUPER POCHACO Acrylic Stand Gal Ver. — maker NITRO ORIGIN. The "Tapioca Challenge" gal-style Pochaco by Tsujisanta (first shared on X): tanned, squatting with a bubble tea, pink tank top and denim shorts. Released Jul 18, 2025. Before assembly about 100 x 150 x 3 mm; stand about 78 x 103 x 3 mm; base 68 x 23 x 3 mm. Acrylic board cutout included. Official, new.
+    """.trimIndent()
 
     // Buyee W2610094067 (Oct 2026): Madoka Magica movie prize figures, set of 24 (BANPRESTO).
     // ¥55,732 with shipping, fees and customs, about $14.20 each. Matched by name: every character has its own barcode.
@@ -83,7 +96,7 @@ object KnownCosts {
     private fun matchesBarcode(item: Item, code: String) = item.barcode.isNotBlank() && item.barcode.trimStart('0') == code.trimStart('0')
 
     private fun matches(item: Item, k: Known): Boolean {
-        if (item.barcode.isNotBlank()) return item.barcode.trimStart('0') == k.barcode.trimStart('0')
+        if (item.barcode.isNotBlank() && k.barcode.isNotBlank()) return item.barcode.trimStart('0') == k.barcode.trimStart('0')
         val t = (item.title + " " + item.tagName).lowercase()
         return k.words.all { it in t } && k.anyOf.any { it in t }
     }
