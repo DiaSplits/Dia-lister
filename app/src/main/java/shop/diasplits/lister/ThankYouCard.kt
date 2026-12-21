@@ -236,7 +236,9 @@ object ThankYouCard {
             val where = s.location.split(",").firstOrNull()?.trim().orEmpty()
             text(c, listOf(d, where).filter { it.isNotBlank() }.joinToString(" · "), 10f, y, left, 16f, center = false)
         } else {
-            text(c, "Dia Splits — find us at conventions!", 10f, y, left, 18f, bold = true, center = false)
+            // No show coming up: a warm note instead.
+            y = text(c, "Packed with love by Dia Splits.", 10f, y, left, 17f, bold = true, center = false) + 3
+            text(c, "We hope it makes your day! Come say hi at a con soon.", 10f, y, left, 15f, center = false)
         }
         text(c, "diasplits.shop", 10f, h - 28f, left, 17f, bold = true, center = false)
         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 3f }
