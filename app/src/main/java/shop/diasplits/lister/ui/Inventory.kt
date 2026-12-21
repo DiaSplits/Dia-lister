@@ -137,6 +137,16 @@ fun InventoryScreen(
             }
         }
     }
+    // Thank-you card for a package: picks the upcoming show nearest the buyer's town.
+    var cardFor by remember { mutableStateOf<Pair<shop.diasplits.lister.ShipTask, shop.diasplits.lister.ThankYouCard.Pick>?>(null) }
+    fun openCard(t: shop.diasplits.lister.ShipTask) {
+        shipMsg = "Finding the nearest show…"
+        scope.launch {
+            val p = withContext(Dispatchers.IO) { runCatching { shop.diasplits.lister.ThankYouCard.pick(ctx, t) }.getOrDefault(shop.diasplits.lister.ThankYouCard.Pick(null, null)) }
+            shipMsg = null
+            cardFor = t to p
+        }
+    }
     // Where a label PDF goes: your saved app, the print screen, or ask.
     var pickFor by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     fun sendLabel(f: java.io.File, name: String) {
@@ -478,6 +488,7 @@ fun InventoryScreen(
                                     Pill("Shipped", false) {
                                         shop.diasplits.lister.Shipping.update(store, t.soldAt, t.itemId) { it.copy(shipped = true) }
                                     }
+                                    Pill("💌 Card", false) { openCard(t) }
                                     if (t.labelUrl.isNotBlank() || shop.diasplits.lister.Labels.fileFor(ctx, t).exists()) Pill("🖨️ Label", false) {
                                         shipMsg = "Getting the label…"
                                         scope.launch {
@@ -553,6 +564,43 @@ fun InventoryScreen(
         }
     }
     if (showUpdate) update?.let { UpdateDialog(it) { showUpdate = false } }
+    cardFor?.let { (t, p) ->
+        val name = shop.diasplits.lister.ThankYouCard.firstName(t)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { cardFor = null },
+            title = { Text("Thank-you card" + if (name.isNotBlank()) " for $name" else "") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val s = p.show
+                    if (s == null) Text("No upcoming shows with dates yet, so the card just thanks them and points to diasplits.shop. Add a show with dates under Shows & events to promote it.")
+                    else {
+                        Text(s.name, fontWeight = FontWeight.SemiBold)
+                        Text(listOf(shop.diasplits.lister.ThankYouCard.dates(s), s.location).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            when {
+                                p.miles != null -> "Closest upcoming show to ${t.place} (about ${p.miles} miles)."
+                                t.place.isBlank() -> "No buyer town on this order yet, so it's your next show."
+                                else -> "Couldn't place ${t.place} on the map, so it's your next show."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    TextButton(onClick = {
+                        cardFor = null
+                        runCatching { sendLabel(shop.diasplits.lister.ThankYouCard.pdf4x6(ctx, t, p), "Thank-you card") }
+                            .onFailure { shipMsg = "Couldn't make the card: ${it.message}" }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("4×6 card (MUNBYN)", modifier = Modifier.fillMaxWidth()) }
+                    TextButton(onClick = {
+                        cardFor = null
+                        runCatching { shop.diasplits.lister.ThankYouCard.shareMini(ctx, t, p) }
+                            .onFailure { shipMsg = "Couldn't make the card: ${it.message}" }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Small 40×30 card (Phomemo)", modifier = Modifier.fillMaxWidth()) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { cardFor = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable

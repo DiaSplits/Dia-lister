@@ -5,4 +5,5 @@
     <files-path name="savedlabels" path="labels/" />
     <cache-path name="exports" path="exports/" />
     <cache-path name="updates" path="updates/" />
+    <cache-path name="cards" path="cards/" />
 </paths>
