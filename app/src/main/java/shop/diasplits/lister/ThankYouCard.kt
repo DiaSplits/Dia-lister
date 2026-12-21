@@ -246,14 +246,11 @@ object ThankYouCard {
         return bmp
     }
 
-    /** Opens the share sheet with the small card; pick Print Master (Phomemo) to print. */
-    fun shareMini(ctx: Context, t: ShipTask, p: Pick) {
-        val f = File(File(ctx.cacheDir, "cards").apply { mkdirs() }, "thank-you-${t.soldAt}.png")
+    /** The small card -> Print Master (Phomemo). Returns a note if you need to pick it in Print Master yourself. */
+    fun shareMini(ctx: Context, t: ShipTask, p: Pick): String? {
+        val nm = (displayName(ctx, t).ifBlank { "order" }).replace(Regex("[^A-Za-z0-9._-]"), "")
+        val f = File(File(ctx.cacheDir, "cards").apply { mkdirs() }, "Thank you card - $nm - ${t.soldAt}.png")
         FileOutputStream(f).use { mini(ctx, t, p).compress(Bitmap.CompressFormat.PNG, 100, it) }
-        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-        val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
-        i.clipData = ClipData.newUri(ctx.contentResolver, "card", uri)
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        ctx.startActivity(Intent.createChooser(i, "Print thank-you card with…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return PrintMaster.send(ctx, listOf(f), "Pictures/DiaLister Cards")
     }
 }

@@ -213,13 +213,11 @@ object Barcodes {
     fun share(ctx: Context, items: List<Item>, kind: Kind = Kind.BARCODE) {
         if (items.isEmpty()) return
         val dir = File(ctx.cacheDir, "labels").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        val uris = ArrayList<Uri>()
+        val files = ArrayList<File>()
         fun save(name: String, b: Bitmap) {
             val f = File(dir, name)
             FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            uris += FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-            // Keep a copy in the phone's photos: Pictures/DiaLister Labels
-            Images.saveToGallery(ctx, f.absolutePath, "Pictures/DiaLister Labels", name, "image/png")
+            files += f // PrintMaster.send also keeps a copy in Photos: Pictures/DiaLister Labels
         }
         items.forEach { item ->
             // Friendly file names, e.g. "Miku · Luminasta 16th - price tag - DL-3F9A21BC.png"
@@ -232,14 +230,6 @@ object Barcodes {
                 }
             }
         }
-        val intent = if (uris.size == 1) {
-            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
-        } else {
-            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-        }
-        intent.type = "image/png"
-        intent.clipData = ClipData.newUri(ctx.contentResolver, "labels", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        ctx.startActivity(Intent.createChooser(intent, "Print labels with…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        PrintMaster.send(ctx, files)
     }
 }

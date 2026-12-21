@@ -594,6 +594,7 @@ fun InventoryScreen(
                     TextButton(onClick = {
                         cardFor = null
                         runCatching { shop.diasplits.lister.ThankYouCard.shareMini(ctx, t, p) }
+                            .onSuccess { note -> if (note != null) shipMsg = note }
                             .onFailure { shipMsg = "Couldn't make the card: ${it.message}" }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Small 40×30 card (Phomemo)", modifier = Modifier.fillMaxWidth()) }
                 }
