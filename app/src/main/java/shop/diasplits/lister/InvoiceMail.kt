@@ -159,7 +159,7 @@ object InvoiceMail {
             "depop" in from -> {
                 val handle = subject.substringAfterLast("@", "").trim()
                 val s = after("Sale details")
-                val title = s?.let { text.getOrNull(it + 1) }.orEmpty().removeSuffix("...").removeSuffix("…")
+                val title = s?.let { text.getOrNull(it + 1) }.orEmpty().replace(Regex("\\s*\\$\\s?[\\d.,]+$"), "").removeSuffix("...").removeSuffix("…")
                 val i = after("Ship to") ?: return null
                 val block = text.drop(i + 1).takeWhile { !it.equals("Buyer info", true) && !it.equals("US", true) }
                 val name = block.firstOrNull().orEmpty()
@@ -167,12 +167,15 @@ object InvoiceMail {
                 val stZip = block.lastOrNull().orEmpty()
                 val city = block.getOrNull(block.size - 2).orEmpty()
                 // A bundle lists every item under "Sale details", each followed by its price: keep the other names too.
-                val end = text.indexOfFirst { Regex("^(Ship to|Item price|Subtotal|Total|What you|Shipping|Buyer info)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
-                    .let { if (it < 0) text.size else it }
+                // The list ends at "Ship to" (look only below "Sale details": the top of the email talks about shipping too).
+                val end = if (s == null) text.size else text.drop(s + 1)
+                    .indexOfFirst { Regex("^(Ship to|Buyer info|Payment details|Item price|Subtotal|What you)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                    .let { if (it < 0) text.size else s + 1 + it }
                 val more = if (s == null || end <= s + 2) emptyList() else text.subList(s + 2, end)
                     .filter { it.length > 10 && !it.startsWith("$") && !Regex("^(size|qty|quantity|x\\s*\\d)", RegexOption.IGNORE_CASE).containsMatchIn(it) &&
                         !Regex("^[\\d.,$ ]+$").matches(it) }
-                    .map { it.removeSuffix("...").removeSuffix("…") }.filter { it != title }.distinct()
+                    .map { it.replace(Regex("\\s*\\$\\s?[\\d.,]+$"), "").removeSuffix("...").removeSuffix("…").trim() }
+                    .filter { it.length > 10 && it != title }.distinct()
                 SaleMail("Depop", "", title, name + if (handle.isNotBlank()) " (@$handle)" else "", "$city, $stZip".trim(',', ' '),
                     link(raw, "Download shipping label"), more = more)
             }
