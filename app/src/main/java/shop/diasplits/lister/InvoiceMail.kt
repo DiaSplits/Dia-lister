@@ -134,7 +134,9 @@ object InvoiceMail {
     }
 
     data class SaleMail(val platform: String, val listingId: String, val title: String, val buyer: String, val place: String,
-                        val labelUrl: String = "", val labelPdf: ByteArray? = null, val time: Long = 0)
+                        val labelUrl: String = "", val labelPdf: ByteArray? = null, val time: Long = 0,
+                        /** Other items in the same order (a Depop bundle: one buyer, several items, one label). */
+                        val more: List<String> = emptyList())
 
     private fun link(raw: String, label: String): String =
         Regex(Regex.escape(label) + "\\s*\\(\\s*(https?://[^\\s)]+)", RegexOption.IGNORE_CASE).find(raw)?.groupValues?.get(1)
@@ -164,8 +166,15 @@ object InvoiceMail {
                 // Name, street, (street 2), city, "ST zip"
                 val stZip = block.lastOrNull().orEmpty()
                 val city = block.getOrNull(block.size - 2).orEmpty()
+                // A bundle lists every item under "Sale details", each followed by its price: keep the other names too.
+                val end = text.indexOfFirst { Regex("^(Ship to|Item price|Subtotal|Total|What you|Shipping|Buyer info)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                    .let { if (it < 0) text.size else it }
+                val more = if (s == null || end <= s + 2) emptyList() else text.subList(s + 2, end)
+                    .filter { it.length > 10 && !it.startsWith("$") && !Regex("^(size|qty|quantity|x\\s*\\d)", RegexOption.IGNORE_CASE).containsMatchIn(it) &&
+                        !Regex("^[\\d.,$ ]+$").matches(it) }
+                    .map { it.removeSuffix("...").removeSuffix("…") }.filter { it != title }.distinct()
                 SaleMail("Depop", "", title, name + if (handle.isNotBlank()) " (@$handle)" else "", "$city, $stZip".trim(',', ' '),
-                    link(raw, "Download shipping label"))
+                    link(raw, "Download shipping label"), more = more)
             }
             else -> null
         }
@@ -306,7 +315,9 @@ object InvoiceMail {
         val now = System.currentTimeMillis()
         val ledger = Ledger.load(ctx)
         var n = 0
-        for (m in mails.filter { it.platform == "Depop" && it.title.isNotBlank() }.distinctBy { it.title + it.buyer }) {
+        // Each item of a bundle order is its own sale (same buyer and label); they're joined into one package below.
+        val each = mails.flatMap { m -> listOf(m) + m.more.map { t -> m.copy(title = t, more = emptyList()) } }
+        for (m in each.filter { it.platform == "Depop" && it.title.isNotBlank() }.distinctBy { it.title + it.buyer }) {
             val name = m.title.take(40)
             // Each sale email is acted on once (so undoing it yourself afterwards sticks).
             // (Emails from Dec 16 on use a new key: 1.10 wrongly marked a repeat sale of a multi-stock item as done.)
@@ -347,6 +358,18 @@ object InvoiceMail {
             ActivityLog.add("sale", "Depop sale email: ${item.title.take(50)} — counted as sold. $msg".trim())
             n++
         }
+        // Same Depop buyer, several items not shipped yet: one package (one label), like Mercari bundles.
+        val open = Shipping.open(s).filter { it.platform == "Depop" && it.buyer.isNotBlank() }
+        // Same order = same buyer and same label (a repeat buyer's separate order has its own label).
+        open.groupBy { (Regex("@([A-Za-z0-9_.\\-]+)").find(it.buyer)?.groupValues?.get(1)?.lowercase() ?: it.buyer.lowercase()) + "|" + it.labelUrl }
+            .values.filter { g -> g.size > 1 && (g.first().labelUrl.isNotBlank() || g.maxOf { it.soldAt } - g.minOf { it.soldAt } < 2 * 3600_000L) }.forEach { g ->
+                val sorted = g.sortedBy { it.soldAt }
+                var keep = sorted.first()
+                for (o in sorted.drop(1)) {
+                    Shipping.combine(s, keep, o)
+                    keep = Shipping.open(s).firstOrNull { it.itemId == keep.itemId || it.itemId == o.itemId } ?: break
+                }
+            }
         return n
     }
 
