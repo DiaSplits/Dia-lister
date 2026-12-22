@@ -101,9 +101,53 @@ object KnownCosts {
         return k.words.all { it in t } && k.anyOf.any { it in t }
     }
 
+    // UNiTY Dec 21, 2026 invoices (orders 2707, 2711, 2780, 2838, 2839, 3227, 4753 + tariff B-1001872): picked up, so
+    // no shipping. The invoice email was read as $153.16 shipping; the real total is $3,296.00 + $140.56 tariff.
+    private val DEC21_PRICES = mapOf(
+        "4573628560967" to 610L, "4571623515111" to 1350L, "4571623515142" to 1350L, "4573628565054" to 980L,
+        "4570194446787" to 1540L, "4573628563074" to 1070L, "4573628563081" to 1070L, "4550451387299" to 330L,
+        "4550451387305" to 580L, "4570194421555" to 780L, "4570194421562" to 780L, "4570194421579" to 780L,
+        "4570194421586" to 780L, "4570194421593" to 780L,
+    )
+    private fun dec21Once(ctx: Context): Int {
+        val s = Store.get(ctx)
+        if (s.long("fix_unity_1221_noship", 0) != 0L) return 0
+        s.setLong("fix_unity_1221_noship", System.currentTimeMillis())
+        val goods = 329_600L; val tariff = 14_056L
+        val o = runCatching { JSONObject(s.str("known_costs")) }.getOrDefault(JSONObject())
+        var n = 0
+        for ((sku, price) in DEC21_PRICES) {
+            val key = sku.trimStart('0')
+            val old = o.optJSONObject(key)?.optLong("c", -1L) ?: -1L
+            val now = Math.round(price + tariff * price / goods.toDouble())
+            o.put(key, JSONObject().put("c", now).put("src", "UNiTY Dec 21, 2026 (picked up)"))
+            // Listings that got the old (with-shipping) cost, or none yet.
+            for (item in s.items.value.filter { matchesBarcode(it, key) }) {
+                val had = item.cost.toDoubleOrNull()?.let { Math.round(it * 100) }
+                if (item.cost.isBlank() || (old > 0 && had == old)) {
+                    s.update(item.id) { it.copy(cost = "%.2f".format(now / 100.0)) }; n++
+                }
+            }
+        }
+        s.setStr("known_costs", o.toString())
+        // The invoice on On the way: no shipping, and each item's landed cost without it.
+        runCatching {
+            val ss = SupplyStore.get(ctx)
+            ss.shipments.value.filter { it.tariffCents == tariff && it.shippingCents > 0 }.forEach { sh ->
+                ss.addShipment(sh.copy(shippingCents = 0))
+                val lines = ss.lines.value.filter { it.shipment == sh.id }
+                val value = lines.sumOf { it.unitCents * it.arrivedQty.coerceAtLeast(1) }.coerceAtLeast(1)
+                lines.forEach { l -> ss.update(l.key) { it.copy(landedCents = l.unitCents + tariff * l.unitCents / value) } }
+            }
+        }
+        ActivityLog.add("info", "UNiTY Dec 21 invoice: removed the \$153.16 shipping (you're picking it up). Total \$3,436.56. Updated cost on $n listing(s).")
+        return n
+    }
+
     /** Fills in "What I paid" on listings that don't have it yet. Returns how many it filled. */
     fun apply(ctx: Context): Int {
         val s = Store.get(ctx)
+        runCatching { dec21Once(ctx) }
         val learnedCosts = learned(s)
         var n = madokaOnce(s)
         for (item in s.items.value) {
