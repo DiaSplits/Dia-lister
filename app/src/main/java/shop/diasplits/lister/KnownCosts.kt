@@ -33,10 +33,10 @@ object KnownCosts {
         Known("4582733435473", listOf("ruby"), listOf("perching", "uniform pm"), 1533, "UNiTY Apr 2025"),
         Known("840342403059", listOf("albedo"), listOf("cow", "desktop cute"), 1435, "UNiTY Apr 2025"),
         // NITRO Online Store order (Dec 2026): 15 stands, ¥20,460 + ¥5,400 shipping = ¥25,860, paid $167.56
-        // by PayPal (1 USD = 154.331 JPY). Same price each, so $11.17 each with shipping. Barcodes not known yet.
-        Known("", listOf("pochaco", "acrylic"), listOf("waitress"), 1117, "NITRO Dec 2026"),
-        Known("", listOf("pochaco", "acrylic"), listOf("plump bikini", "bikini"), 1117, "NITRO Dec 2026"),
-        Known("", listOf("pochaco", "acrylic"), listOf("gal ver", "gal ", "tapioca"), 1117, "NITRO Dec 2026"),
+        // by PayPal (1 USD = 154.331 JPY), plus $47.09 UPS import fees/tariff on delivery = $214.65, so $14.31 each.
+        Known("", listOf("pochaco", "acrylic"), listOf("waitress"), 1431, "NITRO Dec 2026 + UPS tariff"),
+        Known("", listOf("pochaco", "acrylic"), listOf("plump bikini", "bikini"), 1431, "NITRO Dec 2026 + UPS tariff"),
+        Known("", listOf("pochaco", "acrylic"), listOf("gal ver", "gal ", "tapioca"), 1431, "NITRO Dec 2026 + UPS tariff"),
     )
 
     /** What the maker says about stock you've bought (so a listing can be written before it arrives). */
@@ -144,9 +144,25 @@ object KnownCosts {
         return n
     }
 
+    /** Once: Pochaco stands already listed at $11.17 get the $3.14 UPS tariff share added ($14.31). */
+    private fun pochacoTariffOnce(s: Store): Int {
+        if (s.long("fix_pochaco_tariff", 0) != 0L) return 0
+        s.setLong("fix_pochaco_tariff", System.currentTimeMillis())
+        var n = 0
+        for (item in s.items.value) {
+            val t = (item.title + " " + item.tagName).lowercase()
+            if ("pochaco" in t && "acrylic" in t && (item.cost.isBlank() || item.cost == "11.17")) {
+                s.update(item.id) { it.copy(cost = "14.31") }; n++
+            }
+        }
+        if (n > 0) ActivityLog.add("info", "Added the \$47.09 UPS tariff to $n SUPER POCHACO stand listing(s): now \$14.31 each")
+        return n
+    }
+
     /** Fills in "What I paid" on listings that don't have it yet. Returns how many it filled. */
     fun apply(ctx: Context): Int {
         val s = Store.get(ctx)
+        runCatching { pochacoTariffOnce(s) }
         runCatching { dec21Once(ctx) }
         val learnedCosts = learned(s)
         var n = madokaOnce(s)
