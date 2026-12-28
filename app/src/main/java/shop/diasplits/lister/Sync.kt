@@ -223,9 +223,20 @@ object SyncEngine {
             val openDepop = Shipping.open(store).filter { it.platform == "Depop" && it.buyer.contains("@") }
             if (openDepop.isNotEmpty()) {
                 loadSoldPage()
-                val done = soldPage?.shippedTo().orEmpty()
-                openDepop.filter { t -> Regex("@([A-Za-z0-9_.\\-]+)").find(t.buyer)?.groupValues?.get(1)?.lowercase() in done }
-                    .forEach { Transit.markShipped(ctx, it, "Depop Sold page says Shipped") }
+                val page = soldPage
+                if (page != null) {
+                    val done = page.shippedTo()
+                    val waiting = page.waitingFor()
+                    fun handleOf(t: ShipTask) = Regex("@([A-Za-z0-9_.\\-]+)").find(t.buyer)?.groupValues?.get(1)?.lowercase()?.trimEnd('.')
+                    val marked = openDepop.filter { handleOf(it) in done }
+                    marked.forEach { Transit.markShipped(ctx, it, "Depop Sold page says Shipped") }
+                    val notOnPage = openDepop.mapNotNull { handleOf(it) }.filter { it !in done && it !in waiting }.distinct()
+                    ActivityLog.add("check", "Depop Sold page: shipped ${done.size} buyer(s), waiting ${waiting.size}" +
+                        (if (marked.isNotEmpty()) " · marked shipped: " + marked.mapNotNull { handleOf(it) }.distinct().joinToString { "@$it" } else "") +
+                        (if (notOnPage.isNotEmpty()) " · not found on page: " + notOnPage.joinToString { "@$it" } else ""))
+                    if (page.rowsByBuyer().isEmpty() && page.rows > 0)
+                        ActivityLog.add("check", "Depop Sold page rows (couldn't read status): " + page.blocks.take(3).joinToString(" | ").ifBlank { page.text.take(300).replace("\n", " / ") })
+                }
             }
         }
         for ((item, p, r) in results) {

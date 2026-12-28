@@ -284,7 +284,18 @@ object Marketplaces {
           [].slice.call(root.querySelectorAll('[style*="url("]')).forEach(function(el){ imgs.push(el.getAttribute('style') || ''); });
           var pics = imgs.map(function(u){ try { return decodeURIComponent(u); } catch(e) { return u; } }).join(' ');
           var rows = ((root.innerText || '').match(/sold to/gi) || []).length;
-          return JSON.stringify({url: location.href, links: links, pics: pics.slice(0, 200000), rows: rows, text: (root.innerText || '').slice(0, 40000)});
+          // Each sold row as its own block of text (handle + status together, whatever order Depop lays them out in).
+          var count = function(el){ return ((el.innerText || '').match(/sold to/gi) || []).length; };
+          var seen = [], blocks = [];
+          var tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          while (tw.nextNode()) {
+            var t = tw.currentNode; if (!/sold to/i.test(t.nodeValue || '')) continue;
+            var el = t.parentElement; if (!el) continue;
+            while (el.parentElement && el.parentElement !== root && count(el.parentElement) <= 1) el = el.parentElement;
+            if (seen.indexOf(el) >= 0) continue; seen.push(el);
+            blocks.push((el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 500));
+          }
+          return JSON.stringify({url: location.href, links: links, pics: pics.slice(0, 200000), rows: rows, blocks: blocks, text: (root.innerText || '').slice(0, 40000)});
         }
     """
 
@@ -297,11 +308,13 @@ object Marketplaces {
         if (o.has("err") || !o.optString("url").contains("sellinghub")) return null
         val slugs = mutableSetOf<String>()
         o.optJSONArray("links")?.let { a -> for (i in 0 until a.length()) Regex("/products/([A-Za-z0-9_-]+)").find(a.optString(i))?.let { slugs += it.groupValues[1] } }
-        return DepopSoldPage(slugs, o.optString("text"), picKeys(o.optString("pics")), o.optInt("rows"), Store.get(ctx))
+        val blocks = mutableListOf<String>()
+        o.optJSONArray("blocks")?.let { a -> for (i in 0 until a.length()) blocks += a.optString(i) }
+        return DepopSoldPage(slugs, o.optString("text"), picKeys(o.optString("pics")), o.optInt("rows"), Store.get(ctx), blocks)
     }
 
     /** Your Depop Sold items page, read once per check: the only place a Depop sale counts as real (paid). */
-    class DepopSoldPage(val slugs: Set<String>, val text: String, val pics: Set<String> = emptySet(), val rows: Int = 0, val store: Store? = null) {
+    class DepopSoldPage(val slugs: Set<String>, val text: String, val pics: Set<String> = emptySet(), val rows: Int = 0, val store: Store? = null, val blocks: List<String> = emptyList()) {
         private val page = text.lowercase().replace(Regex("[^a-z0-9]"), "")
         val summary get() = "$rows sold rows, ${pics.size} photos"
 
@@ -309,16 +322,27 @@ object Marketplaces {
          * Buyers whose orders all say Shipped / Delivered under "Item sold to …" (Depop sends no "on its way" alert;
          * this page is where it shows). A repeat buyer with any order still on "Ship with USPS" is left out.
          */
-        fun shippedTo(): Set<String> {
-            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            val status = mutableMapOf<String, MutableList<Boolean>>()
-            for ((i, line) in lines.withIndex()) {
-                val h = Regex("sold to\\s+@?([A-Za-z0-9_.\\-]+)", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1)?.lowercase() ?: continue
-                val next = lines.getOrNull(i + 1).orEmpty()
-                status.getOrPut(h) { mutableListOf() } += Regex("^(shipped|delivered|in transit|on its way|completed?)", RegexOption.IGNORE_CASE).containsMatchIn(next)
+        /** Each sold row: buyer handle → done (Shipped / Delivered) or still waiting. */
+        fun rowsByBuyer(): List<Pair<String, Boolean>> {
+            val handle = Regex("sold to\\s*@?([A-Za-z0-9_.\\-]+)", RegexOption.IGNORE_CASE)
+            val done = Regex("\\b(shipped|delivered|in transit|on its way|completed?|dispatched)\\b", RegexOption.IGNORE_CASE)
+            val waiting = Regex("ship with|ship now|ship by|print (a |your )?label|get (a |your )?label|mark as shipped|awaiting|to ship", RegexOption.IGNORE_CASE)
+            val rowTexts = blocks.ifEmpty {
+                // Older fallback: split the page text at each "sold to" and keep a few lines around it.
+                val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                lines.indices.filter { handle.containsMatchIn(lines[it]) }.map { i -> lines.subList((i - 2).coerceAtLeast(0), (i + 4).coerceAtMost(lines.size)).joinToString(" ") }
             }
-            return status.filterValues { it.isNotEmpty() && it.all { d -> d } }.keys
+            return rowTexts.mapNotNull { row ->
+                val h = handle.find(row)?.groupValues?.get(1)?.lowercase()?.trimEnd('.') ?: return@mapNotNull null
+                h to (done.containsMatchIn(row) && !waiting.containsMatchIn(row))
+            }
         }
+        /**
+         * Buyers whose orders all say Shipped / Delivered (Depop sends no "on its way" alert; this page is where it shows).
+         * A repeat buyer with any order still waiting is left out.
+         */
+        fun shippedTo(): Set<String> = rowsByBuyer().groupBy({ it.first }, { it.second }).filterValues { it.all { d -> d } }.keys
+        fun waitingFor(): Set<String> = rowsByBuyer().filter { !it.second }.map { it.first }.toSet()
         suspend fun has(item: Item): Boolean {
             val l = item.listing(Platform.DEPOP)
             val id = l.listingId.ifBlank { parseListing(Platform.DEPOP, l.url).orEmpty() }
