@@ -293,7 +293,9 @@ object Marketplaces {
             var el = t.parentElement; if (!el) continue;
             while (el.parentElement && el.parentElement !== root && count(el.parentElement) <= 1) el = el.parentElement;
             if (seen.indexOf(el) >= 0) continue; seen.push(el);
-            blocks.push((el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 500));
+            var extra = [].slice.call(el.querySelectorAll('[aria-label],[title],img[alt],[data-testid]')).map(function(x){
+              return [x.getAttribute('aria-label'), x.getAttribute('title'), x.getAttribute('alt'), x.getAttribute('data-testid')].filter(Boolean).join(' '); }).join(' ');
+            blocks.push(((el.innerText || '') + ' || ' + extra).replace(/\s+/g, ' ').trim().slice(0, 700));
           }
           return JSON.stringify({url: location.href, links: links, pics: pics.slice(0, 200000), rows: rows, blocks: blocks, text: (root.innerText || '').slice(0, 40000)});
         }
@@ -326,7 +328,7 @@ object Marketplaces {
         fun rowsByBuyer(): List<Pair<String, Boolean>> {
             val handle = Regex("sold to\\s*@?([A-Za-z0-9_.\\-]+)", RegexOption.IGNORE_CASE)
             val done = Regex("\\b(shipped|delivered|in transit|on its way|completed?|dispatched)\\b", RegexOption.IGNORE_CASE)
-            val waiting = Regex("ship with|ship now|ship by|print (a |your )?label|get (a |your )?label|mark as shipped|awaiting|to ship", RegexOption.IGNORE_CASE)
+            val waiting = Regex("ship with|ship now|print (a |your )?(shipping )?label|get (a |your )?(shipping )?label", RegexOption.IGNORE_CASE)
             val rowTexts = blocks.ifEmpty {
                 // Older fallback: split the page text at each "sold to" and keep a few lines around it.
                 val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -334,7 +336,15 @@ object Marketplaces {
             }
             return rowTexts.mapNotNull { row ->
                 val h = handle.find(row)?.groupValues?.get(1)?.lowercase()?.trimEnd('.') ?: return@mapNotNull null
-                h to (done.containsMatchIn(row) && !waiting.containsMatchIn(row))
+                // Visible text (before " || ") decides first; hidden labels only fill in when it says nothing.
+                val seen = row.substringBefore(" || ")
+                val isDone = when {
+                    waiting.containsMatchIn(seen) -> false
+                    done.containsMatchIn(seen) -> true
+                    waiting.containsMatchIn(row) -> false
+                    else -> done.containsMatchIn(row)
+                }
+                h to isDone
             }
         }
         /**
@@ -343,6 +353,8 @@ object Marketplaces {
          */
         fun shippedTo(): Set<String> = rowsByBuyer().groupBy({ it.first }, { it.second }).filterValues { it.all { d -> d } }.keys
         fun waitingFor(): Set<String> = rowsByBuyer().filter { !it.second }.map { it.first }.toSet()
+        /** The text of the sold card for this buyer (for the Activity log). */
+        fun blockFor(handle: String): String? = blocks.firstOrNull { Regex("sold to\\s*@?" + Regex.escape(handle) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }
         suspend fun has(item: Item): Boolean {
             val l = item.listing(Platform.DEPOP)
             val id = l.listingId.ifBlank { parseListing(Platform.DEPOP, l.url).orEmpty() }

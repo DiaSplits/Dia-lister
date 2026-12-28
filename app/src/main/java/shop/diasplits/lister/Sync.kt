@@ -234,6 +234,10 @@ object SyncEngine {
                     ActivityLog.add("check", "Depop Sold page: shipped ${done.size} buyer(s), waiting ${waiting.size}" +
                         (if (marked.isNotEmpty()) " · marked shipped: " + marked.mapNotNull { handleOf(it) }.distinct().joinToString { "@$it" } else "") +
                         (if (notOnPage.isNotEmpty()) " · not found on page: " + notOnPage.joinToString { "@$it" } else ""))
+                    // Show what Depop's card says for each package still waiting here, so a wrong read is easy to spot.
+                    openDepop.filter { it !in marked }.mapNotNull { handleOf(it) }.distinct().take(4).forEach { h ->
+                        page.blockFor(h)?.let { ActivityLog.add("check", "Depop card for @$h: " + it.take(300)) }
+                    }
                     if (page.rowsByBuyer().isEmpty() && page.rows > 0)
                         ActivityLog.add("check", "Depop Sold page rows (couldn't read status): " + page.blocks.take(3).joinToString(" | ").ifBlank { page.text.take(300).replace("\n", " / ") })
                 }
