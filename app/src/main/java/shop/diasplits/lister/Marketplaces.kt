@@ -285,13 +285,18 @@ object Marketplaces {
           var pics = imgs.map(function(u){ try { return decodeURIComponent(u); } catch(e) { return u; } }).join(' ');
           var rows = ((root.innerText || '').match(/sold to/gi) || []).length;
           // Each sold row as its own block of text (handle + status together, whatever order Depop lays them out in).
-          var count = function(el){ return ((el.innerText || '').match(/sold to/gi) || []).length; };
+          // Distinct buyers inside an element: climb from "sold to" until the next step would take in another buyer's row
+          // (the phone layout can repeat a buyer's name, so counting "sold to" alone stopped at the buyer cell).
+          var count = function(el){ var m = (el.innerText || '').match(/sold to\s*@?[A-Za-z0-9_.\-]+/gi) || [], u = {};
+            m.forEach(function(x){ u[x.toLowerCase().replace(/sold to\s*@?/, '')] = 1; }); return Object.keys(u).length; };
           var seen = [], blocks = [];
           var tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
           while (tw.nextNode()) {
             var t = tw.currentNode; if (!/sold to/i.test(t.nodeValue || '')) continue;
             var el = t.parentElement; if (!el) continue;
             while (el.parentElement && el.parentElement !== root && count(el.parentElement) <= 1) el = el.parentElement;
+            // Still just the buyer cell? Use the table row / list item around it.
+            if (!/shipped|ship by|delivered|in transit|label/i.test(el.innerText || '')) { var tr = el.closest('tr, li, [role=row]'); if (tr) el = tr; }
             if (seen.indexOf(el) >= 0) continue; seen.push(el);
             var extra = [].slice.call(el.querySelectorAll('[aria-label],[title],img[alt],[data-testid]')).map(function(x){
               return [x.getAttribute('aria-label'), x.getAttribute('title'), x.getAttribute('alt'), x.getAttribute('data-testid')].filter(Boolean).join(' '); }).join(' ');
@@ -328,7 +333,7 @@ object Marketplaces {
         fun rowsByBuyer(): List<Pair<String, Boolean>> {
             val handle = Regex("sold to\\s*@?([A-Za-z0-9_.\\-]+)", RegexOption.IGNORE_CASE)
             val done = Regex("\\b(shipped|delivered|in transit|on its way|completed?|dispatched)\\b", RegexOption.IGNORE_CASE)
-            val waiting = Regex("ship with|ship now|print (a |your )?(shipping )?label|get (a |your )?(shipping )?label", RegexOption.IGNORE_CASE)
+            val waiting = Regex("ship with|ship now|ship by|(print|get|download) (a |your )?(shipping )?label", RegexOption.IGNORE_CASE)
             val rowTexts = blocks.ifEmpty {
                 // Older fallback: split the page text at each "sold to" and keep a few lines around it.
                 val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
