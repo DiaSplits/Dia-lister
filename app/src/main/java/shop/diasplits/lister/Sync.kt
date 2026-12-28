@@ -231,7 +231,7 @@ object SyncEngine {
                     val marked = openDepop.filter { handleOf(it) in done }
                     marked.forEach { Transit.markShipped(ctx, it, "Depop Sold page says Shipped") }
                     val notOnPage = openDepop.mapNotNull { handleOf(it) }.filter { it !in done && it !in waiting }.distinct()
-                    ActivityLog.add("check", "Depop Sold page: shipped ${done.size} buyer(s), waiting ${waiting.size}" +
+                    ActivityLog.add("check", "Depop Sold page (${page.tabSummary}): shipped ${done.size} buyer(s), waiting ${waiting.size}" +
                         (if (marked.isNotEmpty()) " · marked shipped: " + marked.mapNotNull { handleOf(it) }.distinct().joinToString { "@$it" } else "") +
                         (if (notOnPage.isNotEmpty()) " · not found on page: " + notOnPage.joinToString { "@$it" } else ""))
                     // Show what Depop's card says for each package still waiting here, so a wrong read is easy to spot.

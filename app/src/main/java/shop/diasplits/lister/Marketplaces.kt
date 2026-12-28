@@ -302,7 +302,30 @@ object Marketplaces {
               return [x.getAttribute('aria-label'), x.getAttribute('title'), x.getAttribute('alt'), x.getAttribute('data-testid')].filter(Boolean).join(' '); }).join(' ');
             blocks.push(((el.innerText || '') + ' || ' + extra).replace(/\s+/g, ' ').trim().slice(0, 700));
           }
-          return JSON.stringify({url: location.href, links: links, pics: pics.slice(0, 200000), rows: rows, blocks: blocks, text: (root.innerText || '').slice(0, 40000)});
+          // Filter tabs (To ship / In transit / Completed): tap each and note which buyers it lists.
+          var hs = function(){ var u = {}, re = /sold to\s*@?([A-Za-z0-9_.\-]+)/gi, m, t = (root.innerText || '');
+            while ((m = re.exec(t))) u[m[1].toLowerCase().replace(/\.+$/, '')] = 1; return Object.keys(u); };
+          var tabEl = function(name){ var c = [].slice.call(document.querySelectorAll('button, a, [role=tab], [role=button], label, li, span'));
+            return c.filter(function(e){ return (e.innerText || '').trim().toLowerCase() === name; })
+                    .sort(function(a, b){ return (a.innerText || '').length - (b.innerText || '').length; })[0]; };
+          var readTab = async function(name){
+            var b = tabEl(name); if (!b) return null;
+            var before = root.innerText || '';
+            var clickable = b.closest('button, a, [role=tab], [role=button]') || b; clickable.click();
+            for (var k = 0; k < 10; k++) { await wait(500); if ((root.innerText || '') !== before && k >= 2) break; }
+            var last = -1;
+            for (var k2 = 0; k2 < 8; k2++) { var n = (root.innerText || '').length; if (n === last) break; last = n; window.scrollTo(0, document.body.scrollHeight); await wait(600); }
+            return hs();
+          };
+          var tabs = {};
+          try {
+            tabs.toShip = await readTab('to ship');
+            tabs.inTransit = await readTab('in transit');
+            tabs.completed = await readTab('completed');
+            tabs.toShip2 = await readTab('to ship');
+            var all = tabEl('all'); if (all) (all.closest('button, a, [role=tab], [role=button]') || all).click();
+          } catch (e) { tabs.err = String(e); }
+          return JSON.stringify({url: location.href, links: links, pics: pics.slice(0, 200000), rows: rows, blocks: blocks, tabs: tabs, text: (root.innerText || '').slice(0, 40000)});
         }
     """
 
@@ -310,18 +333,24 @@ object Marketplaces {
     suspend fun depopSold(ctx: Context): Pair<Set<String>, String>? = depopSoldPage(ctx)?.let { it.slugs to "" }
 
     suspend fun depopSoldPage(ctx: Context): DepopSoldPage? {
-        val raw = PageReader.evalAsync(ctx, "https://www.depop.com/sellinghub/sold-items/", DEPOP_SOLD_JS, timeoutMs = 35_000) ?: return null
+        val raw = PageReader.evalAsync(ctx, "https://www.depop.com/sellinghub/sold-items/", DEPOP_SOLD_JS, timeoutMs = 90_000) ?: return null
         val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         if (o.has("err") || !o.optString("url").contains("sellinghub")) return null
         val slugs = mutableSetOf<String>()
         o.optJSONArray("links")?.let { a -> for (i in 0 until a.length()) Regex("/products/([A-Za-z0-9_-]+)").find(a.optString(i))?.let { slugs += it.groupValues[1] } }
         val blocks = mutableListOf<String>()
         o.optJSONArray("blocks")?.let { a -> for (i in 0 until a.length()) blocks += a.optString(i) }
-        return DepopSoldPage(slugs, o.optString("text"), picKeys(o.optString("pics")), o.optInt("rows"), Store.get(ctx), blocks)
+        val tabs = o.optJSONObject("tabs")
+        fun tab(k: String): Set<String>? = tabs?.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it).lowercase() }.toSet() }
+        val inTransit = tab("inTransit"); val completed = tab("completed")
+        val toShip = listOfNotNull(tab("toShip"), tab("toShip2")).takeIf { it.isNotEmpty() }?.flatten()?.toSet()
+        val tabDone = if (inTransit != null || completed != null) inTransit.orEmpty() + completed.orEmpty() else null
+        return DepopSoldPage(slugs, o.optString("text"), picKeys(o.optString("pics")), o.optInt("rows"), Store.get(ctx), blocks, tabDone, toShip)
     }
 
     /** Your Depop Sold items page, read once per check: the only place a Depop sale counts as real (paid). */
-    class DepopSoldPage(val slugs: Set<String>, val text: String, val pics: Set<String> = emptySet(), val rows: Int = 0, val store: Store? = null, val blocks: List<String> = emptyList()) {
+    class DepopSoldPage(val slugs: Set<String>, val text: String, val pics: Set<String> = emptySet(), val rows: Int = 0, val store: Store? = null, val blocks: List<String> = emptyList(),
+                        val tabDone: Set<String>? = null, val tabToShip: Set<String>? = null) {
         private val page = text.lowercase().replace(Regex("[^a-z0-9]"), "")
         val summary get() = "$rows sold rows, ${pics.size} photos"
 
@@ -356,8 +385,13 @@ object Marketplaces {
          * Buyers whose orders all say Shipped / Delivered (Depop sends no "on its way" alert; this page is where it shows).
          * A repeat buyer with any order still waiting is left out.
          */
-        fun shippedTo(): Set<String> = rowsByBuyer().groupBy({ it.first }, { it.second }).filterValues { it.all { d -> d } }.keys
-        fun waitingFor(): Set<String> = rowsByBuyer().filter { !it.second }.map { it.first }.toSet()
+        /** True when the In transit / Completed tabs were read (the reliable way). */
+        val fromTabs get() = tabDone != null
+        // A buyer listed under To ship is never counted as shipped, even if also under In transit (repeat buyer, or a tab that didn't switch).
+        fun shippedTo(): Set<String> = tabDone?.let { it - tabToShip.orEmpty() }
+            ?: rowsByBuyer().groupBy({ it.first }, { it.second }).filterValues { it.all { d -> d } }.keys
+        fun waitingFor(): Set<String> = tabToShip ?: rowsByBuyer().filter { !it.second }.map { it.first }.toSet()
+        val tabSummary get() = if (tabDone == null) "tabs not found" else "To ship tab ${tabToShip?.size ?: "?"}, In transit/Completed tabs ${tabDone.size}"
         /** The text of the sold card for this buyer (for the Activity log). */
         fun blockFor(handle: String): String? = blocks.firstOrNull { Regex("sold to\\s*@?" + Regex.escape(handle) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) }
         suspend fun has(item: Item): Boolean {
