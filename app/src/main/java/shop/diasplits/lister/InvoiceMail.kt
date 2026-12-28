@@ -327,7 +327,18 @@ object InvoiceMail {
             val mailKey = (if (m.time >= 1797397200000L) "depop_sale_" else "depop_mail_") + (m.title + "|" + m.buyer).hashCode().toUInt().toString(16)
             if (s.long(mailKey, 0) > 0) continue
             val item = itemFor(m.title, s.items.value)
-            if (item == null) { ActivityLog.add("check", "Depop sale email \"$name\" (${m.buyer.take(30)}): no single listing in the app fits — added as not in app if new"); continue }
+            if (item == null) {
+                // Depop cuts long names short ("… - Itsuki"), so two listings can fit. Don't lose the sale: put it on
+                // To ship with the buyer and label, and let you pick the listing (⋯ → Pick the item that sold).
+                val fits = s.items.value.count { fit(m.title, it) >= 0.75 }
+                Shipping.addExternal(s, "ext-depop-" + mailKey.substringAfterLast('_'), m.title.take(80), "Depop", m.buyer, m.place, m.labelUrl)
+                s.setLong(mailKey, now)
+                ActivityLog.add("sale", "Depop sale email \"$name\" (${m.buyer.take(30)}): " +
+                    (if (fits > 1) "$fits listings could be this one" else "no listing in the app fits") +
+                    " — added to To ship. Tap ⋯ → Pick the item that sold.")
+                n++
+                continue
+            }
             // Is THIS sale (this buyer) already recorded? Listings can have several in stock, so another
             // recent sale of the same item doesn't count — only one to the same buyer, or one recorded
             // around the time of this email that has no buyer of its own yet.

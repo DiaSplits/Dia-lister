@@ -126,12 +126,13 @@ fun InventoryScreen(
     fixBundle?.let { fb ->
         val all by store.items.collectAsState()
         var picked by remember(fb) { mutableStateOf((listOf(fb.itemId) + fb.alsoItems).filter { !it.startsWith("ext-") }.toSet()) }
-        var q by remember(fb) { mutableStateOf("") }
+        // A sale the app couldn't place: start the search with its name so the likely listings show first.
+        var q by remember(fb) { mutableStateOf(if (fb.itemId.startsWith("ext-") && !fb.name.startsWith("Bundle")) fb.name.take(40) else "") }
         val shown = all.filter { it.id in picked || (!it.sold && (q.isBlank() || (it.title + " " + it.tagName).contains(q.trim(), ignoreCase = true))) }
             .sortedBy { if (it.id in picked) 0 else 1 }.take(60)
         AlertDialog(
             onDismissRequest = { fixBundle = null },
-            title = { Text("Items in this bundle") },
+            title = { Text(if (fb.itemId.startsWith("ext-") && !fb.name.startsWith("Bundle")) "Which item sold?" else "Items in this bundle") },
             text = {
                 Column {
                     Text("Tick what's really in the package. Ticked items are marked sold; anything you untick goes back in stock.",
@@ -507,7 +508,9 @@ fun InventoryScreen(
                                                     shop.diasplits.lister.Shipping.combine(store, t, o)
                                                 })
                                             }
-                                            if (t.name.startsWith("Bundle")) DropdownMenuItem(text = { Text("Fix items in this bundle") }, onClick = {
+                                            if (t.name.startsWith("Bundle") || t.itemId.startsWith("ext-")) DropdownMenuItem(text = {
+                                                Text(if (t.name.startsWith("Bundle")) "Fix items in this bundle" else "Pick the item that sold")
+                                            }, onClick = {
                                                 rowMenu = false
                                                 fixBundle = t
                                             })

@@ -184,10 +184,11 @@ object Bundles {
         Shipping.load(s).filter { (it.soldAt to it.itemId) !in before && it.itemId in add }.forEach { Shipping.remove(s, it.soldAt, it.itemId) }
         for (id in drop) runCatching { SyncEngine.undoSale(ctx, id) }
         val items = ids.mapNotNull { s.get(it) }
-        val name = "Bundle (${items.size}): " + items.joinToString(" + ") { it.tagName.ifBlank { it.title.take(30) } }
+        val name = if (items.size == 1) items[0].title.take(80)
+            else "Bundle (${items.size}): " + items.joinToString(" + ") { it.tagName.ifBlank { it.title.take(30) } }
         Shipping.addExternal(s, items.first().id, name.take(120), t.platform, t.buyer, t.place, t.labelUrl,
             alsoItems = items.drop(1).map { it.id }, box = Shipping.suggestBox(s, items.first(), items.size))
-        val msg = "Fixed bundle: " + items.joinToString(" + ") { it.title.take(30) } +
+        val msg = (if (items.size == 1) "Picked the item that sold: " else "Fixed bundle: ") + items.joinToString(" + ") { it.title.take(30) } +
             (if (add.isNotEmpty()) ". Marked sold: ${add.size}" else "") + (if (drop.isNotEmpty()) ". Put back in stock: ${drop.size}" else "") + "."
         ActivityLog.add("sale", msg)
         return msg
