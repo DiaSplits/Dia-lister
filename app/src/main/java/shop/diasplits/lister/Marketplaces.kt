@@ -304,6 +304,21 @@ object Marketplaces {
     class DepopSoldPage(val slugs: Set<String>, val text: String, val pics: Set<String> = emptySet(), val rows: Int = 0, val store: Store? = null) {
         private val page = text.lowercase().replace(Regex("[^a-z0-9]"), "")
         val summary get() = "$rows sold rows, ${pics.size} photos"
+
+        /**
+         * Buyers whose orders all say Shipped / Delivered under "Item sold to …" (Depop sends no "on its way" alert;
+         * this page is where it shows). A repeat buyer with any order still on "Ship with USPS" is left out.
+         */
+        fun shippedTo(): Set<String> {
+            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val status = mutableMapOf<String, MutableList<Boolean>>()
+            for ((i, line) in lines.withIndex()) {
+                val h = Regex("sold to\\s+@?([A-Za-z0-9_.\\-]+)", RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1)?.lowercase() ?: continue
+                val next = lines.getOrNull(i + 1).orEmpty()
+                status.getOrPut(h) { mutableListOf() } += Regex("^(shipped|delivered|in transit|on its way|completed?)", RegexOption.IGNORE_CASE).containsMatchIn(next)
+            }
+            return status.filterValues { it.isNotEmpty() && it.all { d -> d } }.keys
+        }
         suspend fun has(item: Item): Boolean {
             val l = item.listing(Platform.DEPOP)
             val id = l.listingId.ifBlank { parseListing(Platform.DEPOP, l.url).orEmpty() }

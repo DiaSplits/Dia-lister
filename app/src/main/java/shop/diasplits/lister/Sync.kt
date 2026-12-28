@@ -212,11 +212,21 @@ object SyncEngine {
         // Selling hub → Sold items page counts; anything else waits for the next check.
         var soldPage: Marketplaces.DepopSoldPage? = null
         var soldPageTried = false
-        suspend fun onDepopSoldPage(item: Item): Boolean {
+        suspend fun loadSoldPage() {
             if (!soldPageTried) { soldPageTried = true; soldPage = runCatching { Marketplaces.depopSoldPage(ctx) }.getOrNull()
                 if (soldPage == null) ActivityLog.add("check", "Couldn't read your Depop Sold items page — Depop sales will be confirmed next check")
                 else ActivityLog.add("check", "Depop Sold items page: ${soldPage!!.summary}") }
-            return soldPage?.has(item) == true
+        }
+        suspend fun onDepopSoldPage(item: Item): Boolean { loadSoldPage(); return soldPage?.has(item) == true }
+        // Depop sends no "on its way" alert: the Sold items page shows "Shipped" under each buyer instead.
+        runCatching {
+            val openDepop = Shipping.open(store).filter { it.platform == "Depop" && it.buyer.contains("@") }
+            if (openDepop.isNotEmpty()) {
+                loadSoldPage()
+                val done = soldPage?.shippedTo().orEmpty()
+                openDepop.filter { t -> Regex("@([A-Za-z0-9_.\\-]+)").find(t.buyer)?.groupValues?.get(1)?.lowercase() in done }
+                    .forEach { Transit.markShipped(ctx, it, "Depop Sold page says Shipped") }
+            }
         }
         for ((item, p, r) in results) {
             if (true) {
