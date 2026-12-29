@@ -66,6 +66,7 @@ object Wix {
             runCatching { send(req(s, "/stores/v1/products/$pid/media"), "POST", JSONObject().put("media", media)) }
         }
         runCatching { setQuantity(s, pid, item.quantity.coerceAtLeast(1)) }
+        runCatching { setIdentifiers(s, pid, item.barcode, item.brand) }
 
         val url = if (slug.isNotBlank()) "https://diasplits.shop/product-page/$slug" else "https://diasplits.shop"
         val msg = if (uploaded < item.photos.size) "${item.photos.size - uploaded} photo(s) didn't upload" else ""
@@ -115,6 +116,46 @@ object Wix {
                 req(s, "/stores/v3/products/$pid"), "PATCH",
                 JSONObject().put("product", JSONObject().put("revision", p.optString("revision")).put("variantsInfo", JSONObject().put("variants", out))),
             )
+        }
+    }
+
+    /** A real JAN/UPC/EAN (8, 12, 13 or 14 digits with a valid check digit), or null. */
+    fun gtin(raw: String): String? {
+        val d = raw.filter { it.isDigit() }
+        if (d.length !in setOf(8, 12, 13, 14) || d.all { it == '0' }) return null
+        val body = d.dropLast(1).reversed()
+        val sum = body.mapIndexed { i, c -> (c - '0') * (if (i % 2 == 0) 3 else 1) }.sum()
+        return if ((10 - sum % 10) % 10 == d.last() - '0') d else null
+    }
+
+    /**
+     * Puts the box barcode (JAN) on the product's variant in Wix, which Wix's Google feed sends as the GTIN,
+     * and fixes the brand. Only Wix's newer catalog (V3) has a barcode field; on the older one only the brand is set.
+     */
+    fun setIdentifiers(s: Store, pid: String, barcode: String, brand: String): String {
+        val code = gtin(barcode)
+        return try {
+            val p = getV3(s, pid)
+            val vs = p.optJSONObject("variantsInfo")?.optJSONArray("variants") ?: JSONArray()
+            if (code == null || vs.length() == 0) return "no barcode to add"
+            val out = JSONArray()
+            for (i in 0 until vs.length()) {
+                val v = vs.getJSONObject(i)
+                // Only what this change needs, plus the price and SKU unchanged (so nothing else gets reset).
+                val o = JSONObject().put("id", v.optString("id")).put("barcode", code)
+                for (k in listOf("price", "sku", "choices", "visible")) if (v.has(k)) o.put(k, v.get(k))
+                out.put(o)
+            }
+            send(
+                req(s, "/stores/v3/products/$pid"), "PATCH",
+                JSONObject().put("product", JSONObject().put("revision", p.optString("revision")).put("variantsInfo", JSONObject().put("variants", out))),
+            )
+            "barcode $code added"
+        } catch (e: Exception) {
+            if (brand.isNotBlank()) {
+                send(req(s, "/stores/v1/products/$pid"), "PATCH", JSONObject().put("product", JSONObject().put("brand", brand.take(50))))
+                "brand set (older Wix catalog has no barcode field)"
+            } else throw e
         }
     }
 

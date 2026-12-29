@@ -341,6 +341,8 @@ object SyncEngine {
             runCatching { withContext(Dispatchers.IO) { InvoiceMail.automatic(ctx) } }
             // "In transit" emails tick Shipped on To ship.
             runCatching { withContext(Dispatchers.IO) { Transit.automatic(ctx) } }
+            // Box barcodes → website products (Google Shopping GTIN).
+            runCatching { withContext(Dispatchers.IO) { Gtin.automatic(ctx) } }
         }
         if (quick) background.launch { extras() } else extras()
 
