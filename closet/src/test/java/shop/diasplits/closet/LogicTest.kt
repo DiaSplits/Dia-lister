@@ -100,6 +100,41 @@ class LogicTest {
         assertEquals(listOf(Look.COSPLAY, Look.OTHER, Look.OTHER), r.purchases.map { it.look }); assertEquals(listOf("Fern"), r.purchase("a")!!.cast)
     }
 
+    /** Laid out like AliExpress's order emails, with made-up details. */
+    private fun aliEmail(vararg items: Triple<String, String, Int>, total: String?) = "<table><img src=\"https://pic/logo.png\"><a href=\"https://www.aliexpress.com/p/order/detail.html?orderId=8200000000000001&amp;x=1\">Track order</a>" +
+        items.mapIndexed { i, (n, v, q) -> """<td class="EDM-ORDER-LOGISTICS-product-image"><img src="https://pic/$i.jpg" style="x"></td><td colspan="2" class="EDM-ORDER-LOGISTICS-product-name" style="color: #000"><div>
+            <span>$n</span></div></td><td class="EDM-ORDER-LOGISTICS-sku" style="a">$v</td><td width="85" class="EDM-ORDER-LOGISTICS-sku EDM-ORDER-LOGISTICS-number" align="right">x$q</td>""" }.joinToString("") +
+        (total?.let { """<td class="EDM-ORDER-LOGISTICS-price-text">Order total</td><td class="EDM-ORDER-LOGISTICS-price" align="right">$it</td>""" } ?: "") + "<div>Ship to</div><p>1 Main St</p><td class=\"EDM-COLUMNS-THREE-price\">\$22.67</td>"
+
+    @Test fun aliExpressEmails() {
+        val one = AliExpress.read("Order 8200000000000001: order confirmed", aliEmail(Triple("Game Cosplay Series:Goddess o...", "Costume, XXL", 1), total = "\$123.11"), 5000)!!
+        val p = one.drafts.single().purchase
+        assertEquals(12311L, p.total); assertEquals("XXL", p.size); assertEquals("", p.flag); assertEquals("8200000000000001", p.orderNo); assertEquals(Kind.OUTFIT, p.kind); assertEquals(5000L, p.date); assertEquals("https://pic/0.jpg", one.drafts[0].imageUrl); assertEquals(Look.UNKNOWN, p.look)
+        // The delivery emails move the same piece along, with or without its details.
+        var c = Orders.merge(Closet(), one.drafts).closet
+        c = Orders.merge(c, AliExpress.read("Order 8200000000000001: collected by the carrier", aliEmail(Triple("Game Cosplay Series:Goddess o...", "Costume, XXL", 1), total = null), 9000)!!.drafts).closet
+        assertEquals(1, c.purchases.size); assertEquals(Stage.SHIPPED, c.purchases[0].stage); assertEquals(12311L, c.purchases[0].total)
+        val done = AliExpress.read("Order 8200000000000001: delivered", "<p>Your package is here</p>", 9000)!!; assertTrue(done.drafts.isEmpty())
+        c = Orders.advance(c, done.orderNo, done.stage); assertEquals(Stage.ARRIVED, c.purchases[0].stage)
+        // The AI names it, and the full name on the order page still finds it.
+        val named = Cosplays.apply(c, listOf(c.purchases[0].id), """{"items":[{"n":1,"cosplay":true,"series":"Goddess of Victory: Nikke","character":"Modernia","cast":[],"title":"Goddess of Victory: Nikke costume"}]}""")
+        assertEquals("Goddess of Victory: Nikke costume", named.purchases[0].name)
+        fun page(n: String) = Orders.parse("""{"orders":[{"store":"AliExpress","order_no":"8200000000000001","total":123.11,"items":[{"name":"$n","variant":"Costume, XXL","line_total":120},{"name":"Hair clip","line_total":3.11}]}]}""")
+        val full = "Game Cosplay Series: Goddess of Victory Modernia Costume"
+        val m = Orders.merge(named, page(full)); assertEquals(1, m.added.size); assertEquals("Hair clip", m.added[0].purchase.name); assertEquals(full, m.closet.purchase(p.id)!!.listed)
+        assertEquals(full, Orders.merge(c, page(full)).closet.purchase(p.id)!!.name)
+        val gone = Cosplays.notCosplay(c, setOf(p.id)); assertTrue(Orders.merge(gone, page(full)).added.none { it.purchase.name == full })
+    }
+
+    @Test fun aliExpressSeveralPieces() {
+        val r = AliExpress.read("Order 8200000000000001: order confirmed", aliEmail(Triple("Lucky Star uniform", "Blue, M", 1), Triple("Long blue wig", "", 2), total = "US \$30.01"), 0)!!.drafts.map { it.purchase }
+        assertEquals(3001L, r.sumOf { it.total }); assertEquals(listOf(1, 2), r.map { it.qty }); assertTrue(r.all { "shared evenly" in it.flag }); assertEquals(Kind.WIG, r[1].kind)
+        assertNull(AliExpress.read("Order 8200000000000001: order confirmed", aliEmail(Triple("a", "", 1), total = "€12.00"), 0)); assertNull(AliExpress.read("Order 8200000000000001: refund issued", "", 0)); assertNull(AliExpress.read("Order 8200000000000001: order confirmed", "<p>new layout</p>", 0))
+        for ((t, w) in listOf("order shipped" to Stage.SHIPPED, "collected by the carrier" to Stage.SHIPPED, "out for delivery" to Stage.SHIPPED, "delivered" to Stage.ARRIVED, "awaiting payment" to null)) assertEquals(t, w, AliExpress.stage("Order 82: $t"))
+        assertTrue(AliExpress.isFrom("AliExpress <transaction@notice.aliexpress.com>")); assertFalse(AliExpress.isFrom("AliExpress <x@aliexpress.com.example.org>"))
+        assertEquals("Order total\n\$5", AliExpress.trim("Order total\n\$5\nShip to\n1 Main St"))
+    }
+
     @Test fun newestVersion() {
         fun refs(vararg t: String) = org.json.JSONArray().apply { t.forEach { put(org.json.JSONObject().put("ref", "refs/tags/$it")) } }
         assertEquals(12, Updater.newest(refs("closet-v2", "closet-v12", "closet-v9", "closet-vtest"))); assertEquals(0, Updater.newest(refs()))

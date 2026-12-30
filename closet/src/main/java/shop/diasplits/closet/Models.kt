@@ -53,6 +53,8 @@ data class Purchase(
     val measures: String = "",
     /** For a parcel's shipping: the pieces that travelled in it. The cost is shared between them. */
     val splitTo: List<String> = emptyList(),
+    /** The name in the shop, kept so a renamed piece is still recognised when its order is read again. */
+    val listed: String = "",
     /** What the reading made of it: is it cosplay, from what, and who could it be. */
     val look: Look = Look.UNKNOWN,
     val series: String = "",
@@ -71,7 +73,7 @@ data class Purchase(
         .put("price", price).put("shipping", shipping).put("fees", fees).put("qty", qty).put("rate", rate).put("tracking", tracking)
         .put("note", note).put("photos", JSONArray(photos)).put("receipts", JSONArray(receipts)).put("splitTo", JSONArray(splitTo))
         .put("charts", JSONArray(charts)).put("size", size).put("measures", measures).put("flag", flag).put("createdAt", createdAt)
-        .put("look", look.name).put("series", series).put("character", character).put("cast", JSONArray(cast))
+        .put("listed", listed).put("look", look.name).put("series", series).put("character", character).put("cast", JSONArray(cast))
 
     companion object {
         fun fromJson(o: JSONObject) = Purchase(
@@ -83,7 +85,7 @@ data class Purchase(
             note = o.optString("note"), photos = o.optJSONArray("photos").strings(), receipts = o.optJSONArray("receipts").strings(),
             charts = o.optJSONArray("charts").strings(), size = o.optString("size"), measures = o.optString("measures"),
             splitTo = o.optJSONArray("splitTo").strings(), flag = o.optString("flag"), createdAt = o.optLong("createdAt"),
-            look = pick(o.optString("look"), Look.UNKNOWN), series = o.optString("series"), character = o.optString("character"), cast = o.optJSONArray("cast").strings(),
+            listed = o.optString("listed"), look = pick(o.optString("look"), Look.UNKNOWN), series = o.optString("series"), character = o.optString("character"), cast = o.optJSONArray("cast").strings(),
         )
     }
 }
@@ -135,8 +137,8 @@ data class Closet(
     fun costume(id: String) = costumes.firstOrNull { it.id == id }
     fun purchase(id: String) = purchases.firstOrNull { it.id == id }
     fun pieces(costumeId: String) = purchases.filter { it.costumeId == costumeId }.sortedWith(compareBy({ it.kind.ordinal }, { it.date }))
-    /** Imported or added, but not on a costume yet. A shared parcel is already dealt with. */
-    val inbox: List<Purchase> get() = purchases.filter { it.costumeId.isBlank() && it.splitTo.isEmpty() }.sortedByDescending { it.date }
+    /** Imported or added, but not on a costume yet. A shared parcel is already dealt with, and things that aren't cosplay stay out of the way (under All). */
+    val inbox: List<Purchase> get() = purchases.filter { it.costumeId.isBlank() && it.splitTo.isEmpty() && it.look != Look.OTHER }.sortedByDescending { it.date }
 
     fun put(c: Costume) = copy(costumes = if (costume(c.id) == null) listOf(c) + costumes else costumes.map { if (it.id == c.id) c else it })
     fun put(p: Purchase) = copy(purchases = if (purchase(p.id) == null) listOf(p) + purchases else purchases.map { if (it.id == p.id) p else it })

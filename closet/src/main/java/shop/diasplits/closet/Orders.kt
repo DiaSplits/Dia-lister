@@ -58,14 +58,18 @@ object Orders {
         val shown = items.map { num(it, "line_total") }
         val unknown = shown.count { it == null }
         // One missing price can be worked out from the order total; more than one can't, so those get flagged.
-        val prices = shown.map { it ?: if (unknown == 1 && total != null) (total - shipping - shown.sumOf { p -> p ?: 0L }).coerceAtLeast(0L) else 0L }
+        // Only a total: shared between the pieces so the sum is right, and flagged to be put right.
+        val even = if (unknown == items.size && unknown > 1 && total != null) Money.split((total - shipping).coerceAtLeast(0L), items.map { it.optLong("qty", 1L).coerceAtLeast(1L) }) else null
+        val prices = even ?: shown.map { it ?: if (unknown == 1 && total != null) (total - shipping - shown.sumOf { p -> p ?: 0L }).coerceAtLeast(0L) else 0L }
         val ship = Money.split(shipping, prices)
         // Whatever is left between the items and the amount charged is tax, fees and coupons (can be negative).
-        val rest = if (total == null || unknown > 1) 0L else total - prices.sum() - shipping
+        val rest = if (total == null || (unknown > 1 && even == null)) 0L else total - prices.sum() - shipping
         val fees = Money.split(rest, prices)
         return items.mapIndexed { i, it ->
             fun ref(k: String, l: List<String>) = it.optInt(k, -1).let { n -> l.getOrNull(n - 1) }.orEmpty().takeIf { u -> u.startsWith("http") }.orEmpty()
             val flag = when {
+                even != null -> "Only the order's total of ${Money.show(total ?: 0L, base.currency)} was shown, so it was shared evenly between ${items.size} pieces."
+                items.size == 1 && total != null && shown[i] == null -> "" // one piece: the total is its cost
                 shown[i] == null && unknown > 1 -> "The price wasn't shown. Add it from the order."
                 shown[i] == null -> "The price wasn't shown, so it was worked out from the order total."
                 rest != 0L && Math.abs(rest) > prices.sum() -> "The prices and the order total don't fit together. Check them against the order."
@@ -73,7 +77,7 @@ object Orders {
             }
             Draft(
                 Cosplays.guess(base.copy(
-                    id = java.util.UUID.randomUUID().toString(), name = str(it, "name").take(160), note = str(it, "variant"), size = sizeIn(str(it, "variant")), qty = it.optInt("qty", 1).coerceAtLeast(1),
+                    id = java.util.UUID.randomUUID().toString(), name = str(it, "name").take(160), listed = str(it, "name").take(160), note = str(it, "variant"), size = sizeIn(str(it, "variant")), qty = it.optInt("qty", 1).coerceAtLeast(1),
                     kind = pick(str(it, "kind").uppercase(), Kind.OTHER), price = prices[i], shipping = ship[i], fees = fees[i], url = ref("link", links), flag = flag,
                 ), it),
                 ref("image", images),
@@ -88,10 +92,17 @@ object Orders {
     private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
     /** Same store + order number + name. Without an order number: same store, day, name and price. */
-    fun key(p: Purchase): String = norm(p.store) + "|" + if (p.orderNo.isNotBlank()) norm(p.orderNo) + "|" + norm(p.name) + "|" + norm(p.note)
-        else "${p.date / 86_400_000}|${norm(p.name)}|${norm(p.note)}|${p.price + p.shipping}"
+    fun key(p: Purchase): String = norm(p.store) + "|" + if (p.orderNo.isNotBlank()) norm(p.orderNo) + "|" + norm(p.shopName) + "|" + norm(p.note)
+        else "${p.date / 86_400_000}|${norm(p.shopName)}|${norm(p.note)}|${p.price + p.shipping}"
 
-    private fun words(p: Purchase) = norm(p.name).split(" ").filter { it.length > 2 }.toSet()
+    private val Purchase.shopName get() = listed.ifBlank { name }
+    fun cutOff(name: String) = name.trimEnd().let { it.endsWith("...") || it.endsWith("…") }
+    /** "Goddess o..." in an email is the start of the full name on the order page. */
+    private fun fuller(short: String, long: String) = cutOff(short) && !cutOff(long) && norm(short).length >= 8 && norm(long).startsWith(norm(short))
+    private fun dismissed(c: Closet, p: Purchase): Boolean = key(p) in c.dismissed || (p.orderNo.isNotBlank() && c.dismissed.any { d ->
+        val x = d.split("|"); x.size == 4 && x[0] == norm(p.store) && x[1] == norm(p.orderNo) && x[2].length >= 8 && norm(p.shopName).startsWith(x[2]) })
+
+    private fun words(p: Purchase) = norm(p.shopName).split(" ").filter { it.length > 2 }.toSet()
 
     /** The piece of the same order this must be: only when exactly one fits. */
     private fun likely(p: Purchase, same: List<Purchase>, inDraft: Int): Purchase? {
@@ -100,6 +111,9 @@ object Orders {
         val named = same.filter { o -> words(o).let { it.isNotEmpty() && w.isNotEmpty() && it.intersect(w).size * 2 >= minOf(it.size, w.size) + 1 } }
         return named.singleOrNull() ?: same.filter { p.price > 0 && it.price == p.price }.singleOrNull()
     }
+
+    /** A delivery update without item details: everything in that order moves forward. */
+    fun advance(c: Closet, orderNo: String, stage: Stage): Closet = c.copy(purchases = c.purchases.map { if (norm(it.orderNo) == norm(orderNo) && it.stage != Stage.REFUNDED && it.stage != Stage.TO_BUY && it.stage.ordinal < stage.ordinal) it.copy(stage = stage) else it })
 
     data class Merged(val closet: Closet, val added: List<Draft>, val updated: Int, val known: Int)
 
@@ -115,14 +129,17 @@ object Orders {
         var updated = 0; var known = 0
         for (d in drafts) {
             val k = key(d.purchase)
-            if (k in c.dismissed) { known++; continue }
+            if (dismissed(c, d.purchase)) { known++; continue }
             val sameOrder = if (d.purchase.orderNo.isBlank()) emptyList() else c.purchases.filter { norm(it.orderNo) == norm(d.purchase.orderNo) && norm(it.store) == norm(d.purchase.store) }
-            val old = before[k]?.removeFirstOrNull() ?: likely(d.purchase, sameOrder.filter { it.id !in matched }, drafts.count { norm(it.purchase.orderNo) == norm(d.purchase.orderNo) })
+            val old = before[k]?.removeFirstOrNull() ?: sameOrder.filter { it.id !in matched && fuller(it.shopName, d.purchase.name) }.singleOrNull() ?: likely(d.purchase, sameOrder.filter { it.id !in matched }, drafts.count { norm(it.purchase.orderNo) == norm(d.purchase.orderNo) })
             old?.let { matched += it.id }
             if (old != null) {
                 val cur = closet.purchase(old.id) ?: old
                 val stage = if (cur.stage == Stage.REFUNDED || d.purchase.stage.ordinal <= cur.stage.ordinal) cur.stage else d.purchase.stage
-                val next = cur.copy(stage = stage, tracking = cur.tracking.ifBlank { d.purchase.tracking })
+                var next = cur.copy(stage = stage, tracking = cur.tracking.ifBlank { d.purchase.tracking })
+                // The order page has the whole name (and often the seller and listing): swap it in for a cut-off one.
+                if (fuller(cur.shopName, d.purchase.name)) next = next.copy(listed = d.purchase.name, name = if (cutOff(cur.name)) d.purchase.name else cur.name, seller = cur.seller.ifBlank { d.purchase.seller }, url = d.purchase.url.ifBlank { cur.url },
+                    look = if (cur.look == Look.COSPLAY && cur.series.isNotBlank() || cur.costumeId.isNotBlank()) cur.look else d.purchase.look, series = cur.series.ifBlank { d.purchase.series }, character = cur.character.ifBlank { d.purchase.character }, cast = cur.cast.ifEmpty { d.purchase.cast })
                 if (next != cur) { closet = closet.put(next); updated++ } else known++
                 continue
             }

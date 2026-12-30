@@ -16,11 +16,12 @@ object Gemini {
     fun ready(s: Store) = s.secret(Keys.GEMINI).isNotBlank()
 
     /** Blocking. Tries the next model when one is busy, out of free requests or retired. */
-    fun ask(s: Store, prompt: String, file: Pair<String, ByteArray>? = null): String {
+    fun ask(s: Store, prompt: String, file: Pair<String, ByteArray>? = null, pictures: List<Pair<String, ByteArray>> = emptyList()): String {
         val key = s.secret(Keys.GEMINI)
         if (key.isBlank()) throw AppError("Add your Gemini key in Settings first. It can be the same one DiaLister uses.")
         val parts = JSONArray().put(JSONObject().put("text", prompt))
         file?.let { (mime, b) -> parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", Base64.encodeToString(b, Base64.NO_WRAP)))) }
+        for ((label, b) in pictures) parts.put(JSONObject().put("text", label)).put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", Base64.encodeToString(b, Base64.NO_WRAP))))
         val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 16000)).toString()
         var last = ""; var busy = false
@@ -135,7 +136,9 @@ object Importer {
 /** Order emails from Gmail, read-only, with an app password that stays on this phone. */
 object Mail {
     const val SHOPS = "aliexpress.com, superbuy.com, buyee.jp, taobao.com, etsy.com, ebay.com, amazon.com, shein.com"
-    private const val PER_RUN = 20
+    private const val PER_RUN = 150
+    /** Emails that need the AI: each is a request, and the free ones run out. */
+    private const val AI_PER_RUN = 20
     fun ready(s: Store) = s.str(Keys.GMAIL).isNotBlank() && s.secret(Keys.GMAIL_PW).isNotBlank()
 
     fun check(s: Store, days: Int, progress: (String) -> Unit): String {
@@ -146,13 +149,23 @@ object Mail {
         ActivityLog.add("Checking order emails from the last $days days")
         val found = Mailbox.fetch(Mailbox.Login(s.str(Keys.GMAIL).trim(), s.secret(Keys.GMAIL_PW).replace(" ", "")), from, Date(System.currentTimeMillis() - days * 86_400_000L), seen.toSet(), PER_RUN,
             progress, { ActivityLog.add(it) }) { Net.pause(s.ctx, it) }
+        var asked = 0; var waiting = 0
         var added = 0; var problem: String? = null; var done = 0; var skipped = 0
         for ((i, m) in found.letters.withIndex()) {
             progress("Reading email ${i + 1} of ${found.letters.size}…")
             try {
                 val before = s.now.purchases.size
-                if (m.html.isNotBlank() || m.plain.isNotBlank()) {
-                    val marked = mark(m.html.ifBlank { m.plain })
+                val ali = if (AliExpress.isFrom(m.from)) AliExpress.read(m.subject, m.html, m.received?.time ?: System.currentTimeMillis()) else null
+                if (ali == null && asked >= AI_PER_RUN) { waiting++; continue }
+                if (ali != null) {
+                    if (ali.drafts.isEmpty()) s.update { Orders.advance(it, ali.orderNo, ali.stage) }
+                    else {
+                        val kept = Media.addText(s, "Subject: ${m.subject}\nReceived: ${m.received}\nFrom: ${m.from}\n\n" + AliExpress.trim(mark(m.html).text))
+                        try { Importer.add(s, ali.drafts.map { it.copy(purchase = it.purchase.copy(receipts = listOf(kept))) }) } finally { if (kept !in s.now.files) s.file(kept).delete() }
+                    }
+                } else if (m.html.isNotBlank() || m.plain.isNotBlank()) {
+                    asked++
+                    val marked = mark(m.html.ifBlank { m.plain }).let { if (AliExpress.isFrom(m.from)) it.copy(text = AliExpress.trim(it.text)) else it }
                     val text = "Subject: ${m.subject}\nReceived: ${m.received}\nFrom: ${m.from}\n\n" + marked.text
                     val kept = Media.addText(s, text)
                     try { Importer.read(s, "an email from a shop", marked.copy(text = text), receipt = kept) } finally { if (kept !in s.now.files) s.file(kept).delete() }

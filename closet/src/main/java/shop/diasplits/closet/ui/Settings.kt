@@ -37,7 +37,7 @@ fun SettingsScreen(store: Store, closet: Closet, onLog: () -> Unit, onBack: () -
         OutlinedButton({ open.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = job.busy == null) { Text("Restore a backup") }
 
         Heading("Reading orders")
-        Hint("Google's Gemini reads order pages, emails and receipts, so their text is sent to Google when you tap Read. Use the key from DiaLister, or get one from Google AI Studio.")
+        Hint("Google's Gemini reads order pages, emails and receipts, so their text is sent to Google when you tap Read. AliExpress order emails are read on this phone instead: only the item names and pictures go to Gemini, to spot cosplays. Use the key from DiaLister, or get one from Google AI Studio.")
         SecretField("Gemini key", key) { key = it; store.setSecret(Keys.GEMINI, it) }
         TextButton({ openUrl(ctx, "https://aistudio.google.com/apikey") }) { Text("Get a key") }
 

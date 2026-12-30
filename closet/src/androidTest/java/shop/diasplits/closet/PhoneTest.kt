@@ -205,6 +205,15 @@ class PhoneTest {
         } finally { Gemini.base = "https://generativelanguage.googleapis.com"; store.setSecret(Keys.GEMINI, ""); server.close() }
     }
 
+    @Test fun l_activityLog() {
+        store.setStr(Keys.GMAIL, "someone@example.com"); store.setSecret(Keys.GMAIL_PW, "not a real one"); store.setSecret(Keys.GEMINI, "test"); ActivityLog.clear()
+        try {
+            open(); tap("Purchases"); tap("Find cosplays I bought"); shot("80-scanning"); seen("Gmail didn't accept the sign-in", 90000); shot("81-scan-problem")
+            dev.findObject(By.desc("Settings")).click(); seen("Backup"); down("If something goes wrong"); down("Exchange rates are"); tap("Activity log"); seen("Checking order emails"); shot("82-log")
+            assertTrue(ActivityLog.entries.value.none { "not a real one" in it.text || "someone@" in it.text })
+        } finally { store.setStr(Keys.GMAIL, ""); store.setSecret(Keys.GMAIL_PW, ""); store.setSecret(Keys.GEMINI, "") }
+    }
+
     /** The shop page's own process dies: the app has to stay open. */
     @Test fun k_shopPageDies() {
         fun find(v: android.view.View): WebView? = v as? WebView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }

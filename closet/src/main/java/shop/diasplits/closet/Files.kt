@@ -29,6 +29,14 @@ object Http {
 
 /** Photos and receipts. Everything returns a file name inside the media folder. */
 object Media {
+    /** A small copy for the AI to look at. Null if it can't be opened. */
+    fun small(f: File): ByteArray? = runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeFile(f.path, o)
+        var n = 1; while (max(o.outWidth, o.outHeight) / (n * 2) >= 400) n *= 2
+        val b = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = n })!!
+        java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+    }.getOrNull()
+
     /** Upright, at most 1600 px. Null if it isn't a picture. */
     fun addImage(s: Store, bytes: ByteArray): String? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }

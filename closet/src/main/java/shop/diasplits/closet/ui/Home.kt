@@ -153,7 +153,7 @@ private fun Purchases(store: Store, closet: Closet, push: (Screen) -> Unit) {
         if (list.isEmpty()) item { if (closet.purchases.isEmpty()) PuppySays("Nothing fetched yet", "Bring in orders from the Shops tab, or add a purchase by hand.") else PuppySays("Good job!", "Every purchase is on a costume.") }
         items(list, key = { it.id }) { p ->
             PurchaseRow(store, p, landed[p.id], { push(Screen.PurchaseEdit(p.id)) }) {
-                if (all) (closet.costume(p.costumeId)?.name ?: if (p.splitTo.isNotEmpty()) "Shared between ${p.splitTo.size} pieces" else "Not on a costume yet").let { Hint(it, Modifier.padding(top = 4.dp)) }
+                if (all) (closet.costume(p.costumeId)?.name ?: if (p.splitTo.isNotEmpty()) "Shared between ${p.splitTo.size} pieces" else if (p.look == Look.OTHER) "Not cosplay" else "Not on a costume yet").let { Hint(it, Modifier.padding(top = 4.dp)) }
                 else Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton({ sorting = p.id }) { Text("Put on costume") }
                     if (p.kind == Kind.SHIPPING) TextButton({ push(Screen.PurchaseEdit(p.id)) }) { Text("Share cost") }

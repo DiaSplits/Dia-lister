@@ -17,6 +17,8 @@ import javax.mail.internet.MimeMessage
 
 /** Against a real mail server, through a connection that breaks. */
 class MailboxTest {
+    // This test server only knows whole addresses and one sender at a time; Gmail takes "aliexpress.com" and several.
+    private val SHOP = listOf("shop@mail.aliexpress.com")
     private val local = InetAddress.getByName("127.0.0.1")
     private val login = { port: Int -> Mailbox.Login("me@example.com", "pw", "127.0.0.1", port, secure = false) }
     private val week = Date(System.currentTimeMillis() - 7 * 86_400_000L)
@@ -48,14 +50,14 @@ class MailboxTest {
     }
 
     @Test fun findsOnlyNewShopOrders() = server { port ->
-        val r = Mailbox.fetch(login(port), listOf("aliexpress.com", "etsy.com"), week, emptySet(), 4)
+        val r = Mailbox.fetch(login(port), SHOP, week, emptySet(), 4)
         assertEquals(4, r.letters.size); assertEquals(2, r.left); assertTrue(r.letters.all { "Lucky Star uniform" in it.html && it.subject.startsWith("Order") })
-        val rest = Mailbox.fetch(login(port), listOf("aliexpress.com"), week, r.letters.map { it.id }.toSet(), 4); assertEquals(2, rest.letters.size); assertEquals(0, rest.left)
+        val rest = Mailbox.fetch(login(port), SHOP, week, r.letters.map { it.id }.toSet(), 4); assertEquals(2, rest.letters.size); assertEquals(0, rest.left)
     }
 
     @Test fun carriesOnWhenTheConnectionDrops() = server { port ->
         val cuts = AtomicInteger(2); val s = shaky(port, cuts); val log = mutableListOf<String>()
-        val r = Mailbox.fetch(login(s.localPort), listOf("aliexpress.com"), week, emptySet(), 20, log = { log += it })
+        val r = Mailbox.fetch(login(s.localPort), SHOP, week, emptySet(), 20, log = { log += it })
         assertEquals((1..6).map { "Order $it confirmed" }.toSet(), r.letters.map { it.subject }.toSet()); assertEquals(6, r.letters.size); assertTrue(r.letters.all { "Lucky Star" in it.html })
         assertEquals(log.toString(), 2, log.count { "dropped" in it })
         s.close()
