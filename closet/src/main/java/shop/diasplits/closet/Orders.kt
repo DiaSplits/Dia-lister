@@ -25,6 +25,7 @@ object Orders {
         - "link" and "image" are the numbers from [LINK n] and [IMG n] markers next to that item. Null if there are none.
         - A forwarding or agent parcel (e.g. a Superbuy international parcel) that only charges shipping: put the charge in "shipping" and "total" and leave "items" empty.
         - Skip carts, wishlists, ads, recommendations, promotions, and unpaid or cancelled orders. If there are no orders, reply {"orders":[]}.
+        - "variant" keeps the size exactly as written.
         - Keep item names short and clear, in English if you can translate them.
     """.trimIndent()
 
@@ -71,13 +72,17 @@ object Orders {
             }
             Draft(
                 base.copy(
-                    id = java.util.UUID.randomUUID().toString(), name = str(it, "name").take(160), note = str(it, "variant"), qty = it.optInt("qty", 1).coerceAtLeast(1),
+                    id = java.util.UUID.randomUUID().toString(), name = str(it, "name").take(160), note = str(it, "variant"), size = sizeIn(str(it, "variant")), qty = it.optInt("qty", 1).coerceAtLeast(1),
                     kind = pick(str(it, "kind").uppercase(), Kind.OTHER), price = prices[i], shipping = ship[i], fees = fees[i], url = ref("link", links), flag = flag,
                 ),
                 ref("image", images),
             )
         }
     }
+
+    private val SIZE = Regex("(?<![\\p{L}\\p{N}'’])(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL)(?![\\p{L}\\p{N}])")
+    /** "Blue, M" -> "M". Blank unless the variant names exactly one letter size. */
+    fun sizeIn(variant: String): String = SIZE.findAll(variant).map { it.value }.distinct().singleOrNull().orEmpty()
 
     private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 

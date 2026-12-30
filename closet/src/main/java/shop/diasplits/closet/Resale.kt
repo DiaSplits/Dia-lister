@@ -29,6 +29,10 @@ object Resale {
         }
         append("\n")
         if (c.size.isNotBlank()) append("Size: ${c.size}\n")
+        include.filter { it.measures.isNotBlank() }.forEach { p ->
+            append("${p.name.ifBlank { p.kind.label }}${if (p.size.isNotBlank()) ", size ${p.size}" else ""} (from the maker's size chart):\n")
+            p.measures.trim().lines().filter { it.isNotBlank() }.forEach { append("• ${it.trim()}\n") }
+        }
         if (c.condition.isNotBlank()) append("Condition: ${c.condition}\n")
         if (c.worn.isNotBlank()) append("Worn: ${c.worn}\n")
         if (showCost && lines.isNotEmpty()) {

@@ -63,7 +63,7 @@ class PhoneTest {
         )
         fun d(s: String) = Orders.date(s)
         val ps = listOf(
-            Purchase("p1", c.id, "White satin gown with gold trim", Kind.OUTFIT, How.BOUGHT, Stage.ARRIVED, "AliExpress", date = d("2026-02-03"), price = 8450, shipping = 1210, orderNo = "8123456789"),
+            Purchase("p1", c.id, "White satin gown with gold trim", Kind.OUTFIT, How.BOUGHT, Stage.ARRIVED, "AliExpress", date = d("2026-02-03"), price = 8450, shipping = 1210, orderNo = "8123456789", size = "M", measures = "Bust: 94-98 cm (37-38.6 in)\nWaist: 76-80 cm (29.9-31.5 in)", charts = listOf(Media.addImage(store, chart())!!)),
             Purchase("p2", c.id, "Blonde wig, 100 cm with buns", Kind.WIG, How.AGENT, Stage.ARRIVED, "Superbuy", date = d("2026-02-11"), currency = "CNY", price = 18800, rate = 0.1391),
             Purchase("p3", c.id, "Crescent moon wand", Kind.PROP, How.COMMISSION, Stage.ARRIVED, "Etsy", date = d("2026-03-01"), price = 6500, fees = 520),
             Purchase("p4", c.id, "White heels", Kind.SHOES, How.BOUGHT, Stage.TO_BUY, "Amazon", price = 3200),
@@ -126,6 +126,38 @@ class PhoneTest {
     private fun keep(f: File, name: String) = f.inputStream().use { i ->
         val v = android.content.ContentValues().apply { put("_display_name", name); put("mime_type", "image/jpeg"); put("relative_path", "Pictures") }
         ctx.contentResolver.openOutputStream(ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!)!!.use { i.copyTo(it) }
+    }
+
+    private fun chart(): ByteArray {
+        val b = Bitmap.createBitmap(800, 420, Bitmap.Config.ARGB_8888); val g = Canvas(b); g.drawColor(Color.WHITE)
+        val p = Paint(1).apply { textSize = 34f; color = Color.BLACK }
+        listOf("Size Chart (cm)", "SIZE   LENGTH   BUST   WAIST", "S   44   90-94   72-76", "M   45   94-98   76-80", "L   46   98-102   80-84").forEachIndexed { i, t -> g.drawText(t, 40f, 70f + i * 75, p) }
+        return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    /** A pretend listing: a tall blue part, the chart, then a tall red part. */
+    @Test fun h_sizeChartFromListing() {
+        val png = chart()
+        val page = """<html><head><meta name=viewport content="width=device-width"></head><body style="margin:0"><div style="height:3000px;background:#0000ff"></div><img src="/icon.png" width=20><img src="/chart.png" style="width:100%"><div style="height:3000px;background:#ff0000"></div></body></html>""".toByteArray()
+        val server = java.net.ServerSocket(0, 20, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread { while (!server.isClosed) runCatching { server.accept().use { s ->
+            val line = s.getInputStream().bufferedReader().readLine().orEmpty(); val pic = "chart.png" in line; val body = if (pic) png else if (" / " in line) page else ByteArray(0)
+            s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: ${if (pic) "image/png" else "text/html"}\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush() }
+        } } }.start()
+        store.update { it.put(it.purchase("p7")!!.copy(url = "http://127.0.0.1:${server.localPort}/")) }
+        open(); tap("Purchases"); tap("Red ribbon choker"); seen("What it cost"); down("Get it from the listing"); tap("Get it from the listing")
+        seen("Pick the chart"); Thread.sleep(3000); tap("Pick the chart"); seen("Which one is the size chart"); shot("40-pick-chart")
+        (dev.wait(Until.findObject(By.desc("Listing picture 1")), 8000) ?: throw AssertionError("No picture offered")).click()
+        seen("Measurements for your size"); shot("41-chart-saved")
+        down("Get it from the listing"); tap("Get it from the listing"); seen("Snap the screen"); Thread.sleep(2000)
+        repeat(14) { dev.swipe(dev.displayWidth / 2, dev.displayHeight * 6 / 10, dev.displayWidth / 2, dev.displayHeight * 2 / 10, 15) }; Thread.sleep(1500); shot("42-listing-bottom")
+        tap("Snap the screen"); seen("What it cost"); seen("Get it from the listing"); dev.executeShellCommand("input swipe 500 900 500 1900 400"); tap("Save")
+        val got = store.now.purchase("p7")!!.charts
+        assertEquals(2, got.size)
+        val picked = BitmapFactory.decodeFile(store.file(got[0]).path); assertEquals(800 to 420, picked.width to picked.height)
+        val snap = BitmapFactory.decodeFile(store.file(got[1]).path); val c = snap.getPixel(snap.width / 2, snap.height / 2)
+        assertTrue("Snap shows ${Integer.toHexString(c)}, not the red part on screen", Color.red(c) > 200 && Color.blue(c) < 60)
+        server.close()
     }
 
     @Test fun g_emptyCloset() {

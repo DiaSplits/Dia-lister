@@ -64,6 +64,18 @@ class LogicTest {
         assertEquals(c, Closet.fromJson(org.json.JSONObject(c.toJson().toString())))
     }
 
+    @Test fun sizeCharts() {
+        assertEquals("94-98 cm (37-38.6 in)", SizeChart.both("94-98", "cm")); assertEquals("94-98 cm (37-38.6 in)", SizeChart.both("94 – 98", "cm"))
+        assertEquals("10 in (25.4 cm)", SizeChart.both("10", "in")); assertEquals("free size", SizeChart.both("free size", "cm"))
+        val m = SizeChart.format("""{"unit":"cm","measurements":[{"name":"Bust","value":"94-98"},{"name":"Length","value":45},{"name":"Hips","value":null}]}""")
+        assertEquals("Bust: 94-98 cm (37-38.6 in)\nLength: 45 cm (17.7 in)", m)
+        assertEquals("M", Orders.sizeIn("Blue, M")); assertEquals("XL", Orders.sizeIn("Size:XL")); assertEquals("", Orders.sizeIn("S-M")); assertEquals("", Orders.sizeIn("Men's 100cm")); assertEquals("2XL", Orders.sizeIn("Black/2XL"))
+        val p = Purchase(name = "Coat", kind = Kind.OUTFIT, size = "M", measures = m, charts = listOf("c.jpg"))
+        val d = Resale.description(Costume(name = "Moon"), listOf(p), emptyList(), true)
+        assertTrue(d.contains("Coat, size M")); assertTrue(d.contains("• Bust: 94-98 cm (37-38.6 in)"))
+        assertEquals(p, Purchase.fromJson(p.toJson())); assertTrue("c.jpg" in Closet(purchases = listOf(p)).files)
+    }
+
     @Test fun listing() {
         val c = Costume(id = "abcdef12-0", name = "Moon", character = "Sailor Moon", series = "Sailor Moon", size = "M")
         val p = listOf(Purchase(id = "1", costumeId = c.id, name = "Dress", kind = Kind.OUTFIT, price = 4500), Purchase(id = "2", costumeId = c.id, name = "Post", kind = Kind.SHIPPING, shipping = 500))

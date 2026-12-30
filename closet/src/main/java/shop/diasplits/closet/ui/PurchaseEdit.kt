@@ -27,6 +27,7 @@ fun PurchaseScreen(store: Store, closet: Closet, id: String, draft: Purchase?, o
     var qty by remember { mutableStateOf(start.qty.toString()) }
     var ask by remember { mutableStateOf<String?>(null) }
     val job = rememberJob()
+    var grab by remember { mutableStateOf(false) }
     fun now() = p.copy(price = Money.parse(price) ?: 0L, shipping = Money.parse(ship) ?: 0L, fees = Money.parse(fees) ?: 0L,
         rate = rate.replace(",", ".").toDoubleOrNull() ?: 0.0, qty = qty.toIntOrNull()?.coerceAtLeast(1) ?: 1)
     fun save() {
@@ -85,6 +86,20 @@ fun PurchaseScreen(store: Store, closet: Closet, id: String, draft: Purchase?, o
         if (p.tracking.isNotBlank()) TextButton({ openUrl(ctx, "https://t.17track.net/en#nums=" + android.net.Uri.encode(p.tracking.trim())) }) { Text("Track parcel") }
         Field("Notes", p.note, lines = 2, hint = "Size, colour, what you'd do differently") { p = p.copy(note = it) }
 
+        if (p.kind !in listOf(Kind.SHIPPING, Kind.MATERIAL, Kind.MAKEUP)) {
+            Heading("Size chart")
+            Field("Size you bought", p.size, hint = "M") { p = p.copy(size = it) }
+            if (p.charts.isEmpty()) Hint("Save the chart from the listing now, before the listing disappears.")
+            PhotoStrip(store, p.charts, chart = true) { p = p.copy(charts = it) }
+            if (p.url.startsWith("http")) FilledTonalButton({ grab = true }) { Text("Get it from the listing") }
+            if (p.charts.isNotEmpty() && p.size.isNotBlank()) OutlinedButton({
+                val chart = p.charts.last(); val size = p.size.trim()
+                job.run("Reading the chart…") { val m = SizeChart.read(store, chart, size); p = p.copy(measures = m); null }
+            }, enabled = job.busy == null) { Text("Read my measurements") }
+            if (p.charts.isNotEmpty() || p.measures.isNotBlank()) Field("Measurements for your size", p.measures, lines = 3, hint = "Bust: 94-98 cm") { p = p.copy(measures = it) }
+            JobLine(job)
+        }
+
         Heading("Photos"); PhotoStrip(store, p.photos) { p = p.copy(photos = it) }
         Heading("Receipts")
         p.receipts.forEachIndexed { i, r ->
@@ -125,5 +140,9 @@ fun PurchaseScreen(store: Store, closet: Closet, id: String, draft: Purchase?, o
                     }
                 })
         }
+    }
+    // On top of the form, so it's exactly where you left it when the chart comes back.
+    if (grab) Surface(Modifier.fillMaxSize()) {
+        ShopScreen(store, p.store, p.url.trim(), onClose = { grab = false }, onDone = { grab = false }, onChart = { f -> p = p.copy(charts = p.charts + f); grab = false })
     }
 }

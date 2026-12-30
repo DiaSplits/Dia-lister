@@ -7,7 +7,15 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -46,6 +54,24 @@ const val READ_PAGE = """
 })()
 """
 
+/** Every sizeable picture on a listing, wide ones first: that's the shape of most size charts. */
+const val LIST_PICTURES = """
+(function(){
+  var seen={},out=[];
+  function add(u,w,h){ try { u=new URL(u,location.href).href; } catch(e){ return; } if(!/^https?:/.test(u)||seen[u]||w<200||h<80) return; seen[u]=1; out.push({u:u,r:w/h}); }
+  function walk(root){
+    root.querySelectorAll('*').forEach(function(e){
+      if(e.tagName==='IMG') add(e.currentSrc||e.src||'',e.naturalWidth,e.naturalHeight);
+      if(e.shadowRoot) walk(e.shadowRoot);
+      if(e.tagName==='IFRAME'){ try { walk(e.contentDocument); } catch(x){} }
+    });
+  }
+  walk(document);
+  out=out.map(function(x,i){ x.i=i; x.k=x.r>=1.2?0:1; return x; }).sort(function(a,b){ return a.k-b.k||b.i-a.i; });
+  return JSON.stringify(out.slice(0,80).map(function(x){ return x.u; }));
+})()
+"""
+
 fun parsePage(raw: String?): Marked? = runCatching {
     val o = JSONObject(JSONTokener(raw).nextValue() as String)
     Marked("Page: ${o.optString("title")} ${o.optString("url").substringBefore("?")}\n" + o.getString("text"), o.optJSONArray("links").strings(), o.optJSONArray("images").strings())
@@ -54,11 +80,13 @@ fun parsePage(raw: String?): Marked? = runCatching {
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, onDone: () -> Unit) {
+fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, onDone: () -> Unit, onChart: ((String) -> Unit)? = null) {
     var web by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     var here by remember { mutableStateOf(start) }
     val job = rememberJob()
+    var pictures by remember { mutableStateOf<List<String>?>(null) }
+    fun keepChart(make: () -> String?) = job.run("Saving the size chart…") { val f = make() ?: throw AppError("That picture couldn't be saved. Try Snap the screen instead."); withContext(Dispatchers.Main) { pictures = null; onChart?.invoke(f) }; null }
     BackHandler { val w = web; if (w != null && w.canGoBack()) w.goBack() else onClose() }
     Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent), title = { Column { Text(name.ifBlank { "Shop" }, maxLines = 1); Text(Uri.parse(here).host.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 1) } },
@@ -67,8 +95,23 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     JobLine(job)
-                    if (job.note == null && job.busy == null) Hint("Open your orders and scroll until the ones you want have loaded.")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onChart != null) {
+                        if (job.busy == null) Hint("Scroll to the size chart so it loads, then pick it. If it's text and not a picture, snap the screen.")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button({ web?.evaluateJavascript(LIST_PICTURES) { raw ->
+                                val l = runCatching { org.json.JSONArray(JSONTokener(raw).nextValue() as String).strings() }.getOrDefault(emptyList())
+                                if (l.isEmpty()) job.note = "No pictures have loaded yet. Scroll down and try again." else { job.note = null; pictures = l }
+                            } }, Modifier.weight(1f), enabled = job.busy == null) { Text("Pick the chart") }
+                            OutlinedButton({
+                                val w = web ?: return@OutlinedButton
+                                val b = android.graphics.Bitmap.createBitmap(w.width, w.height, android.graphics.Bitmap.Config.ARGB_8888)
+                                android.graphics.Canvas(b).also { it.translate(-w.scrollX.toFloat(), -w.scrollY.toFloat()); w.draw(it) }
+                                keepChart { java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray().let { Media.addImage(store, it) } }
+                            }, enabled = job.busy == null) { Text("Snap the screen") }
+                        }
+                    }
+                    else if (job.note == null && job.busy == null) Hint("Open your orders and scroll until the ones you want have loaded.")
+                    if (onChart == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button({
                             val w = web ?: return@Button
                             w.evaluateJavascript(READ_PAGE) { raw ->
@@ -102,6 +145,16 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
             }, onRelease = { it.destroy() })
         }
     }
+    pictures?.let { l -> ModalBottomSheet({ pictures = null }) {
+        Column(Modifier.padding(horizontal = 16.dp)) { Text("Which one is the size chart?", style = MaterialTheme.typography.titleLarge); JobLine(job) }
+        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(l) { u ->
+                AsyncImage(coil.request.ImageRequest.Builder(LocalContext.current).data(u).setHeader("Referer", here).setHeader("User-Agent", Http.AGENT).build(), "Listing picture ${l.indexOf(u) + 1}",
+                    Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 320.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(enabled = job.busy == null) { val from = here; keepChart { Media.download(store, u, from) } }, contentScale = ContentScale.Fit)
+            }
+        }
+    } }
 }
 
 /** Something was shared into the app from another one. */
@@ -109,6 +162,7 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
 fun SharedScreen(store: Store, closet: Closet, files: List<Uri>, onBack: () -> Unit, onRead: () -> Unit) {
     val ctx = LocalContext.current
     val job = rememberJob()
+    var charting by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     val pictures = remember { files.filter { ctx.contentResolver.getType(it)?.startsWith("image/") == true } }
     Page("Add to closet", onBack) {
@@ -119,7 +173,26 @@ fun SharedScreen(store: Store, closet: Closet, files: List<Uri>, onBack: () -> U
         else {
             Button({ job.run("Reading…") { say -> files.mapIndexed { i, u -> say("Reading ${i + 1} of ${files.size}…"); Importer.receipt(store, Media.read(ctx, u)) }.joinToString("\n") } }, Modifier.fillMaxWidth(), enabled = job.busy == null) { Text("Read as a receipt") }
             if (pictures.isNotEmpty()) OutlinedButton({ picking = true }, Modifier.fillMaxWidth(), enabled = job.busy == null) { Text("Add as costume photos") }
+            if (pictures.isNotEmpty()) OutlinedButton({ charting = true }, Modifier.fillMaxWidth(), enabled = job.busy == null) { Text("Save as a size chart") }
         }
+    }
+    if (charting) {
+        val options = closet.purchases.filter { it.kind !in listOf(Kind.SHIPPING, Kind.MATERIAL, Kind.MAKEUP) }.sortedByDescending { it.date }
+        AlertDialog({ charting = false }, confirmButton = { TextButton({ charting = false }) { Text("Cancel") } }, title = { Text("Whose size chart is it?") }, text = {
+            LazyColumn {
+                if (options.isEmpty()) item { Hint("Add the piece first, then share the chart again.") }
+                items(options, key = { it.id }) { o ->
+                    Column(Modifier.fillMaxWidth().clickable {
+                        charting = false
+                        job.run("Saving the size chart…") {
+                            val n = pictures.mapNotNull { Media.addImage(store, it) }
+                            store.update { c -> c.purchase(o.id)?.let { c.put(it.copy(charts = it.charts + n)) } ?: c }
+                            "Size chart saved with ${o.name}."
+                        }
+                    }.padding(vertical = 10.dp)) { Text(o.name, style = MaterialTheme.typography.titleSmall, maxLines = 2); Hint(listOf(o.store, closet.costume(o.costumeId)?.name.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")) }
+                }
+            }
+        })
     }
     if (picking) CostumePicker(closet, "Add photos to which costume?", null, { picking = false }) { id ->
         picking = false

@@ -44,6 +44,10 @@ data class Purchase(
     val note: String = "",
     val photos: List<String> = emptyList(),
     val receipts: List<String> = emptyList(),
+    /** Pictures of the listing's size chart, and the row for the size that was bought. */
+    val charts: List<String> = emptyList(),
+    val size: String = "",
+    val measures: String = "",
     /** For a parcel's shipping: the pieces that travelled in it. The cost is shared between them. */
     val splitTo: List<String> = emptyList(),
     /** Something to check before trusting this entry. */
@@ -58,7 +62,7 @@ data class Purchase(
         .put("store", store).put("seller", seller).put("orderNo", orderNo).put("url", url).put("date", date).put("currency", currency)
         .put("price", price).put("shipping", shipping).put("fees", fees).put("qty", qty).put("rate", rate).put("tracking", tracking)
         .put("note", note).put("photos", JSONArray(photos)).put("receipts", JSONArray(receipts)).put("splitTo", JSONArray(splitTo))
-        .put("flag", flag).put("createdAt", createdAt)
+        .put("charts", JSONArray(charts)).put("size", size).put("measures", measures).put("flag", flag).put("createdAt", createdAt)
 
     companion object {
         fun fromJson(o: JSONObject) = Purchase(
@@ -68,6 +72,7 @@ data class Purchase(
             date = o.optLong("date"), currency = o.optString("currency", "USD"), price = o.optLong("price"), shipping = o.optLong("shipping"),
             fees = o.optLong("fees"), qty = o.optInt("qty", 1), rate = o.optDouble("rate", 0.0), tracking = o.optString("tracking"),
             note = o.optString("note"), photos = o.optJSONArray("photos").strings(), receipts = o.optJSONArray("receipts").strings(),
+            charts = o.optJSONArray("charts").strings(), size = o.optString("size"), measures = o.optString("measures"),
             splitTo = o.optJSONArray("splitTo").strings(), flag = o.optString("flag"), createdAt = o.optLong("createdAt"),
         )
     }
@@ -129,7 +134,7 @@ data class Closet(
     /** Deleting a costume keeps its purchases (they go back to the unsorted list). */
     fun dropCostume(id: String) = copy(costumes = costumes.filter { it.id != id }, purchases = purchases.map { if (it.costumeId == id) it.copy(costumeId = "") else it })
 
-    val files: Set<String> get() = (costumes.flatMap { it.photos } + purchases.flatMap { it.photos + it.receipts }).toSet()
+    val files: Set<String> get() = (costumes.flatMap { it.photos } + purchases.flatMap { it.photos + it.receipts + it.charts }).toSet()
 
     fun toJson(): JSONObject = JSONObject().put("version", 1)
         .put("costumes", JSONArray().apply { costumes.forEach { put(it.toJson()) } })

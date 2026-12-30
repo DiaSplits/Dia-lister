@@ -119,7 +119,7 @@ fun openUrl(ctx: Context, url: String) { if (url.startsWith("http")) runCatching
 
 /** A row of photos with add buttons. New files are saved right away; [onChange] gets the new list. */
 @Composable
-fun PhotoStrip(store: Store, photos: List<String>, onChange: (List<String>) -> Unit) {
+fun PhotoStrip(store: Store, photos: List<String>, chart: Boolean = false, onChange: (List<String>) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(photos)
@@ -138,19 +138,19 @@ fun PhotoStrip(store: Store, photos: List<String>, onChange: (List<String>) -> U
         if (photos.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             photos.forEachIndexed { i, p ->
                 Box {
-                    AsyncImage(store.file(p), if (i == 0) "Cover photo" else "Photo ${i + 1}", Modifier.size(104.dp, 132.dp).clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant).clickable { if (i > 0) onChange(listOf(p) + (photos - p)) }, contentScale = ContentScale.Crop)
+                    AsyncImage(store.file(p), if (chart) "Size chart ${i + 1}" else if (i == 0) "Cover photo" else "Photo ${i + 1}", (if (chart) Modifier.size(240.dp, 150.dp) else Modifier.size(104.dp, 132.dp)).clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant).clickable { if (chart) openFile(ctx, store.file(p)) else if (i > 0) onChange(listOf(p) + (photos - p)) }, contentScale = if (chart) ContentScale.Fit else ContentScale.Crop)
                     FilledTonalIconButton(onClick = { onChange(photos - p) }, Modifier.align(Alignment.TopEnd).padding(4.dp).size(32.dp)) { Icon(Icons.Filled.Close, "Remove photo ${i + 1}", Modifier.size(16.dp)) }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Add photos") }
-            OutlinedButton(onClick = {
+            FilledTonalButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text(if (chart) "Add picture" else "Add photos") }
+            if (!chart) OutlinedButton(onClick = {
                 if (ctx.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) snap() else ask.launch(android.Manifest.permission.CAMERA)
             }) { Text("Take photo") }
         }
-        if (photos.size > 1) Hint("Tap a photo to make it the cover.")
+        if (photos.size > 1 && !chart) Hint("Tap a photo to make it the cover.")
     }
 }
 
@@ -195,6 +195,7 @@ fun PurchaseRow(store: Store, p: Purchase, landed: Costs.Cost?, onClick: () -> U
             }
             if (landed?.missing == true) Text("Needs an exchange rate", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (p.flag.isNotBlank()) Text(p.flag, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            if (p.charts.isNotEmpty()) Hint(if (p.size.isNotBlank()) "Size ${p.size}, chart saved" else "Size chart saved", Modifier.padding(top = 4.dp))
             trailing()
         }
     }

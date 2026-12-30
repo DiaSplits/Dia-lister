@@ -28,12 +28,15 @@ fun SellScreen(store: Store, closet: Closet, c: Costume, onBack: () -> Unit) {
     val total = lines.sumOf { it.second }
     var title by remember(picked) { mutableStateOf(Resale.title(c, all, inSet)) }
     var desc by remember(picked, showCost) { mutableStateOf(Resale.description(c, inSet, lines, showCost)) }
+    val charts = inSet.flatMap { it.charts.take(1) }
     val photos = ((if (all) c.photos else emptyList()) + inSet.flatMap { it.photos }).ifEmpty { c.photos }.distinct()
 
     fun send() {
         val ask = Money.parse(price) ?: 0L
         job.run("Sending to DiaLister…") {
-            val files = photos.map { store.file(it) }.filter { it.exists() }.take(if (showCost && total > 0) 11 else 12).toMutableList()
+            val files = photos.map { store.file(it) }.filter { it.exists() }.take(12 - charts.size.coerceAtMost(4) - (if (showCost && total > 0) 1 else 0)).toMutableList()
+            // Size charts and the cost record go inside the first eight, because that's all Depop takes.
+            charts.take(4).map { store.file(it) }.filter { it.exists() }.forEachIndexed { i, f -> files.add(minOf(files.size, 3 + i), f) }
             // Depop only takes 8 photos, so the cost record goes no later than eighth.
             if (showCost && total > 0) files.add(minOf(files.size, 7), Handoff.costCard(ctx, c.name, lines, costFrom(pieces.filter { it.id in chosen.map { x -> x.id } })))
             val id = Resale.listingId(c, all, inSet)
@@ -69,7 +72,7 @@ fun SellScreen(store: Store, closet: Closet, c: Costume, onBack: () -> Unit) {
         Heading("Listing")
         Field("Title", title) { title = it.take(80) }
         Field("Description", desc, lines = 6) { desc = it }
-        Hint(if (photos.isEmpty()) "No photos yet. Add some to the costume first, or in DiaLister." else "${photos.size} photo${if (photos.size == 1) "" else "s"} go with it.")
+        Hint(if (photos.isEmpty()) "No photos yet. Add some to the costume first, or in DiaLister." else "${photos.size} photo${if (photos.size == 1) "" else "s"}${if (charts.isEmpty()) "" else if (charts.size == 1) " and the size chart" else " and ${charts.size} size charts"} go with it.")
         JobLine(job)
         Button({ send() }, Modifier.fillMaxWidth(), enabled = job.busy == null && title.isNotBlank() && (sellable.isEmpty() || picked.isNotEmpty())) { Text("Send to DiaLister") }
         Hint("DiaLister opens with everything filled in and Vinted, Depop and Mercari ticked. Nothing is posted until you post it there.")
