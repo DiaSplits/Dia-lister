@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
         if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         @Suppress("DEPRECATION")
         val files: List<Uri> = when (i.action) {
-            Intent.ACTION_SEND -> listOfNotNull(i.getParcelableExtra(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND -> listOfNotNull(i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
             Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
             else -> return
         }.filter { it.scheme == "content" && it.authority != "$packageName.files" }
