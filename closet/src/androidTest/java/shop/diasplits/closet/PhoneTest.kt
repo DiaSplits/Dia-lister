@@ -173,6 +173,38 @@ class PhoneTest {
         } finally { Updater.pretend = null }
     }
 
+    /** A pretend Gemini names the series; the app asks, and the answers become a costume. */
+    @Test fun j_findsCosplays() {
+        val server = java.net.ServerSocket(0, 20, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread { while (!server.isClosed) runCatching { server.accept().use { s ->
+            val r = s.getInputStream().bufferedReader(); var len = 0
+            while (true) { val l = r.readLine(); if (l.isNullOrEmpty()) break; if (l.startsWith("Content-Length:", true)) len = l.substringAfter(":").trim().toInt() }
+            val sent = StringBuilder(); while (sent.toString().toByteArray().size < len) sent.append(r.read().toChar())
+            val text = if ("main characters of the series" in sent) """{"cast":["Fern","Frieren"]}"""
+                else """{"items":[{"n":1,"cosplay":true,"series":"Lucky Star","character":"","cast":["Konata Izumi","Kagami Hiiragi","Tsukasa Hiiragi"]},{"n":2,"cosplay":true,"series":"Lucky Star","character":"","cast":[]},{"n":3,"cosplay":false}]}"""
+            val out = org.json.JSONObject().put("candidates", org.json.JSONArray().put(org.json.JSONObject().put("content", org.json.JSONObject().put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", text)))))).toString().toByteArray()
+            s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(out); flush() }
+        } } }.start()
+        val d = Orders.date("2026-12-24")
+        store.update { c -> c.copy(purchases = listOf(
+            Purchase("s1", name = "Lucky Star school uniform", kind = Kind.OUTFIT, store = "AliExpress", date = d, price = 2899, size = "M", photos = listOf(photo(Color.rgb(250, 225, 230), Color.rgb(170, 40, 60)))),
+            Purchase("s2", name = "Long blue wig, 100 cm", kind = Kind.WIG, store = "AliExpress", date = d - 1, price = 1650),
+            Purchase("s3", name = "USB cable", store = "AliExpress", date = d - 2, price = 300))) }
+        store.setSecret(Keys.GEMINI, "test"); Gemini.base = "http://127.0.0.1:${server.localPort}"
+        try {
+            open(); tap("Purchases"); tap("Find cosplays I bought"); seen("Is this a Lucky Star cosplay?", 30000); seen("Long blue wig"); shot("60-ask")
+            tap("Kagami Hiiragi"); down("Yes, make a new costume"); shot("61-ask-answered"); tap("Yes, make a new costume")
+            seen("Sorted: Kagami Hiiragi"); shot("62-ask-done"); tap("Done")
+            val made = store.now.costumes.first { it.character == "Kagami Hiiragi" }; assertEquals("Lucky Star", made.series); assertEquals("M", made.size)
+            assertEquals(setOf("s1", "s2"), store.now.pieces(made.id).map { it.id }.toSet()); assertEquals(Look.OTHER, store.now.purchase("s3")!!.look)
+            tap("Closet"); seen("Kagami Hiiragi"); shot("63-new-in-closet")
+            // Another find: the home screen says so, and it can wait.
+            store.update { it.put(Purchase("s4", name = "Mage robe", kind = Kind.OUTFIT, date = d, price = 5000, look = Look.COSPLAY)) }
+            seen("I sniffed out a cosplay"); shot("64-ask-card"); tap("Take a look"); seen("Is this for a cosplay?"); down("Ask me later"); tap("Ask me later"); seen("Nothing left to ask about")
+            assertEquals("", store.now.purchase("s4")!!.costumeId)
+        } finally { Gemini.base = "https://generativelanguage.googleapis.com"; store.setSecret(Keys.GEMINI, ""); server.close() }
+    }
+
     @Test fun g_emptyCloset() {
         store.update { Closet() }
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))

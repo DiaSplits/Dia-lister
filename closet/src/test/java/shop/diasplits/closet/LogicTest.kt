@@ -76,6 +76,30 @@ class LogicTest {
         assertEquals(p, Purchase.fromJson(p.toJson())); assertTrue("c.jpg" in Closet(purchases = listOf(p)).files)
     }
 
+    @Test fun findsCosplays() {
+        val d = Orders.parse("""{"orders":[{"store":"AliExpress","order_no":"9","currency":"USD","status":"arrived","total":40,"items":[
+            {"name":"Lucky Star school uniform","variant":"M","line_total":25,"kind":"OUTFIT","cosplay":true,"series":"Lucky Star","character":"","cast":["Konata Izumi","Kagami Hiiragi"]},
+            {"name":"Long blue wig","line_total":10,"kind":"WIG","cosplay":true,"series":"Lucky star","character":"Konata Izumi","cast":[]},
+            {"name":"Phone case","line_total":5,"kind":"OTHER","cosplay":false}]}]}""")
+        var c = Orders.merge(Closet(), d).closet
+        c = Closet.fromJson(c.toJson())
+        val a = Cosplays.asks(c).single(); assertEquals(2, a.pieces.size); assertEquals("Lucky Star", a.series); assertEquals(listOf("Konata Izumi", "Kagami Hiiragi"), a.cast)
+        // A second outfit is its own question, and an unknown series is never lumped in.
+        val more = c.put(Purchase("u2", name = "Lucky Star summer uniform", kind = Kind.OUTFIT, look = Look.COSPLAY, series = "Lucky Star", character = "Tsukasa Hiiragi")).put(Purchase("w", name = "Red wig", kind = Kind.WIG, look = Look.COSPLAY)).put(Purchase("t", name = "Wish", look = Look.COSPLAY, stage = Stage.TO_BUY))
+        assertEquals(listOf(1, 1, 2), Cosplays.asks(more).map { it.pieces.size }.sorted())
+        val (made, costume) = Cosplays.create(c, a.pieces.map { it.id }.toSet(), "Lucky Star ", "Konata Izumi")
+        assertEquals("Konata Izumi", costume.name); assertEquals("M", costume.size); assertEquals(Status.READY, costume.status); assertEquals(2, made.pieces(costume.id).size); assertTrue(Cosplays.asks(made).isEmpty())
+        assertEquals(costume, Cosplays.match(made, "lucky star", "")); assertNull(Cosplays.match(made, "Lucky Star", "Kagami Hiiragi"))
+        val no = Cosplays.notCosplay(c, a.pieces.map { it.id }.toSet()); assertEquals(1, no.purchases.size); assertEquals(1, Orders.merge(no, d).closet.purchases.size)
+    }
+
+    @Test fun olderPurchasesGetLookedAt() {
+        val c = Closet(purchases = listOf(Purchase("a", name = "x"), Purchase("b", name = "y"), Purchase("d", name = "z", look = Look.OTHER)))
+        val r = Cosplays.apply(c, listOf("a", "b", "d"), """```json
+            {"items":[{"n":1,"cosplay":true,"series":"Frieren","cast":["Fern"]},{"n":2,"cosplay":false},{"n":3,"cosplay":true},{"n":9,"cosplay":true}]}```""")
+        assertEquals(listOf(Look.COSPLAY, Look.OTHER, Look.OTHER), r.purchases.map { it.look }); assertEquals(listOf("Fern"), r.purchase("a")!!.cast)
+    }
+
     @Test fun newestVersion() {
         fun refs(vararg t: String) = org.json.JSONArray().apply { t.forEach { put(org.json.JSONObject().put("ref", "refs/tags/$it")) } }
         assertEquals(12, Updater.newest(refs("closet-v2", "closet-v12", "closet-v9", "closet-vtest"))); assertEquals(0, Updater.newest(refs()))

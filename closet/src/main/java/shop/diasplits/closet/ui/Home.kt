@@ -67,6 +67,8 @@ fun Home(store: Store, closet: Closet, update: Updater.Update?, tab: Int, onTab:
         Column(Modifier.padding(pad).fillMaxSize()) {
             (store.loadProblem ?: scanNote)?.let { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Notice(it) } }
             update?.let { UpdateCard(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            val asks = remember(closet) { Cosplays.asks(closet) }
+            if (asks.isNotEmpty()) AskCard(asks, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { push(Screen.Ask) }
             when (tab) { 0 -> ClosetRail(store, closet, push); 1 -> Purchases(store, closet, push); else -> Shops(store, push, onTab) }
         }
     }
@@ -99,7 +101,7 @@ private fun ClosetRail(store: Store, closet: Closet, push: (Screen) -> Unit) {
             Box(Modifier.fillMaxWidth().padding(top = 14.dp)) {
                 Canvas(Modifier.fillMaxWidth().height(16.dp)) { drawLine(Rail, Offset(0f, 8.dp.toPx()), Offset(size.width, 8.dp.toPx()), 5.dp.toPx()) }
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    pair.forEach { c -> Bag(store, c, costs.getValue(c.id), closet.pieces(c.id).count { it.kind != Kind.SHIPPING }, Modifier.weight(1f)) { push(Screen.CostumeView(c.id)) } }
+                    pair.forEach { c -> Bag(store, c, costs.getValue(c.id), closet.pieces(c.id).count { it.kind != Kind.SHIPPING }, closet.pieces(c.id).firstNotNullOfOrNull { it.photos.firstOrNull() }, Modifier.weight(1f)) { push(Screen.CostumeView(c.id)) } }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
@@ -108,7 +110,7 @@ private fun ClosetRail(store: Store, closet: Closet, push: (Screen) -> Unit) {
 }
 
 @Composable
-private fun Bag(store: Store, c: Costume, total: Costs.Cost, pieces: Int, modifier: Modifier, onClick: () -> Unit) {
+private fun Bag(store: Store, c: Costume, total: Costs.Cost, pieces: Int, listing: String?, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.clickable(onClickLabel = "Open ${c.name}", onClick = onClick)) {
         val hook = MaterialTheme.colorScheme.onSurfaceVariant
         Canvas(Modifier.fillMaxWidth().height(34.dp)) {
@@ -117,12 +119,14 @@ private fun Bag(store: Store, c: Costume, total: Costs.Cost, pieces: Int, modifi
             drawLine(hook, Offset(m, 3.dp.toPx() + r * 2), Offset(m, size.height), 3.dp.toPx())
         }
         Box(Modifier.fillMaxWidth().aspectRatio(0.72f).clip(BagShape).background(MaterialTheme.colorScheme.primaryContainer)) {
-            if (c.photos.isNotEmpty()) AsyncImage(store.file(c.photos[0]), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            // Until there's a photo of the costume itself, the shop's picture stands in.
+            val cover = c.photos.firstOrNull() ?: listing
+            if (cover != null) AsyncImage(store.file(cover), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else {
                 val print = MaterialTheme.colorScheme.surfaceContainerLowest
                 Canvas(Modifier.fillMaxSize()) { paw(size.width * .56f, size.height * .66f, size.width * .5f, 18f, print) }
             }
-            if (c.photos.isEmpty()) Text(c.character.ifBlank { c.name }, Modifier.align(Alignment.Center).padding(16.dp), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer, textAlign = TextAlign.Center)
+            if (cover == null) Text(c.character.ifBlank { c.name }, Modifier.align(Alignment.Center).padding(16.dp), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer, textAlign = TextAlign.Center)
             if (c.status != Status.READY) Text(c.status.label, Modifier.align(Alignment.BottomStart).padding(8.dp).clip(MaterialTheme.shapes.extraSmall).background(MaterialTheme.colorScheme.surfaceContainerLowest).padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
         }
         Text(c.name.ifBlank { "Untitled" }, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -134,10 +138,15 @@ private fun Bag(store: Store, c: Costume, total: Costs.Cost, pieces: Int, modifi
 private fun Purchases(store: Store, closet: Closet, push: (Screen) -> Unit) {
     var all by rememberSaveable { mutableStateOf(false) }
     var sorting by remember { mutableStateOf<String?>(null) }
+    val job = rememberJob()
     val landed = remember(closet) { Costs.landed(closet) }
     val list = if (all) closet.purchases.sortedByDescending { it.date } else closet.inbox
     LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Chips(listOf(false, true), all, { if (it) "All (${closet.purchases.size})" else "Unsorted (${closet.inbox.size})" }) { all = it } }
+        item {
+            FilledTonalButton({ job.run("Looking for cosplays…") { say -> Cosplays.scan(store, say).also { if (Cosplays.asks(store.now).isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { push(Screen.Ask) } } } }, Modifier.fillMaxWidth(), enabled = job.busy == null) { Text("Find cosplays I bought") }
+            JobLine(job)
+        }
         if (list.isEmpty()) item { if (closet.purchases.isEmpty()) PuppySays("Nothing fetched yet", "Bring in orders from the Shops tab, or add a purchase by hand.") else PuppySays("Good job!", "Every purchase is on a costume.") }
         items(list, key = { it.id }) { p ->
             PurchaseRow(store, p, landed[p.id], { push(Screen.PurchaseEdit(p.id)) }) {

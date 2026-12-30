@@ -22,6 +22,8 @@ import javax.mail.search.ReceivedDateTerm
 /** Gemini reads order pages, emails and receipts, with the same kind of key DiaLister uses. */
 object Gemini {
     private val BACKUPS = listOf("gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    /** The phone test points this at a pretend Gemini. */
+    internal var base = "https://generativelanguage.googleapis.com"
     fun ready(s: Store) = s.secret(Keys.GEMINI).isNotBlank()
 
     /** Blocking. Tries the next model when one is busy, out of free requests or retired. */
@@ -34,7 +36,7 @@ object Gemini {
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 16000)).toString()
         var last = ""
         for (model in (listOf(s.str(Keys.MODEL).trim()) + BACKUPS).filter { it.isNotBlank() }.distinct()) {
-            val req = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").header("x-goog-api-key", key).post(body.toRequestBody(Http.JSON)).build()
+            val req = Request.Builder().url("$base/v1beta/models/$model:generateContent").header("x-goog-api-key", key).post(body.toRequestBody(Http.JSON)).build()
             val (code, text) = try { Http.client.newCall(req).execute().use { it.code to it.body?.string().orEmpty() } }
                 catch (e: java.io.IOException) { last = "Couldn't reach Gemini (${e.message})."; continue }
             if (code in 200..299) {

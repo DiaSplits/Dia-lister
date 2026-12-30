@@ -15,6 +15,9 @@ enum class How(val label: String) {
 
 enum class Stage(val label: String) { TO_BUY("To buy"), ORDERED("Ordered"), SHIPPED("Shipped"), ARRIVED("Arrived"), REFUNDED("Refunded") }
 
+/** Whether a purchase was found to be cosplay, for asking about new costumes. */
+enum class Look { UNKNOWN, COSPLAY, OTHER }
+
 enum class Status(val label: String) { PLANNING("Planning"), READY("Ready to wear"), REPAIR("Needs repair"), SELLING("Selling"), SOLD("Sold") }
 
 val CONDITIONS = listOf("New", "Like new", "Good", "Fair", "Poor") // the same words DiaLister uses
@@ -50,6 +53,11 @@ data class Purchase(
     val measures: String = "",
     /** For a parcel's shipping: the pieces that travelled in it. The cost is shared between them. */
     val splitTo: List<String> = emptyList(),
+    /** What the reading made of it: is it cosplay, from what, and who could it be. */
+    val look: Look = Look.UNKNOWN,
+    val series: String = "",
+    val character: String = "",
+    val cast: List<String> = emptyList(),
     /** Something to check before trusting this entry. */
     val flag: String = "",
     val createdAt: Long = System.currentTimeMillis(),
@@ -63,6 +71,7 @@ data class Purchase(
         .put("price", price).put("shipping", shipping).put("fees", fees).put("qty", qty).put("rate", rate).put("tracking", tracking)
         .put("note", note).put("photos", JSONArray(photos)).put("receipts", JSONArray(receipts)).put("splitTo", JSONArray(splitTo))
         .put("charts", JSONArray(charts)).put("size", size).put("measures", measures).put("flag", flag).put("createdAt", createdAt)
+        .put("look", look.name).put("series", series).put("character", character).put("cast", JSONArray(cast))
 
     companion object {
         fun fromJson(o: JSONObject) = Purchase(
@@ -74,6 +83,7 @@ data class Purchase(
             note = o.optString("note"), photos = o.optJSONArray("photos").strings(), receipts = o.optJSONArray("receipts").strings(),
             charts = o.optJSONArray("charts").strings(), size = o.optString("size"), measures = o.optString("measures"),
             splitTo = o.optJSONArray("splitTo").strings(), flag = o.optString("flag"), createdAt = o.optLong("createdAt"),
+            look = pick(o.optString("look"), Look.UNKNOWN), series = o.optString("series"), character = o.optString("character"), cast = o.optJSONArray("cast").strings(),
         )
     }
 }

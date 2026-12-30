@@ -17,7 +17,7 @@ object Orders {
         {"orders":[{"store":"AliExpress","seller":"shop name or empty","order_no":"","date":"YYYY-MM-DD or empty","currency":"ISO code, e.g. USD, CNY, JPY, EUR",
         "status":"ordered|shipped|arrived|refunded","tracking":"","total":number or null,"shipping":number,
         "items":[{"name":"","variant":"colour, size","qty":1,"line_total":number,"link":number or null,"image":number or null,
-        "kind":"${Kind.values().filter { it != Kind.SHIPPING }.joinToString("|") { it.name }}"}]}]}
+        "kind":"${Kind.values().filter { it != Kind.SHIPPING }.joinToString("|") { it.name }}","cosplay":true,"series":"","character":"","cast":[]}]}]}
         Rules:
         - Copy numbers exactly as shown. Never estimate or convert a price. If an item's price isn't shown, use null.
         - "total" is what was actually charged for the order after shipping, tax, fees and discounts. Null if it isn't shown.
@@ -26,6 +26,7 @@ object Orders {
         - A forwarding or agent parcel (e.g. a Superbuy international parcel) that only charges shipping: put the charge in "shipping" and "total" and leave "items" empty.
         - Skip carts, wishlists, ads, recommendations, promotions, and unpaid or cancelled orders. If there are no orders, reply {"orders":[]}.
         - "variant" keeps the size exactly as written.
+        - ${Cosplays.RULES}
         - Keep item names short and clear, in English if you can translate them.
     """.trimIndent()
 
@@ -71,10 +72,10 @@ object Orders {
                 else -> ""
             }
             Draft(
-                base.copy(
+                Cosplays.guess(base.copy(
                     id = java.util.UUID.randomUUID().toString(), name = str(it, "name").take(160), note = str(it, "variant"), size = sizeIn(str(it, "variant")), qty = it.optInt("qty", 1).coerceAtLeast(1),
                     kind = pick(str(it, "kind").uppercase(), Kind.OTHER), price = prices[i], shipping = ship[i], fees = fees[i], url = ref("link", links), flag = flag,
-                ),
+                ), it),
                 ref("image", images),
             )
         }
