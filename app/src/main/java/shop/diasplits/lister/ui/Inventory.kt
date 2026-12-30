@@ -382,6 +382,43 @@ fun InventoryScreen(
                 }
             }
 
+            // Grand total since DiaLister started
+            item {
+                remember { shop.diasplits.lister.Ledger.load(ctx) }
+                val ledger by shop.diasplits.lister.Ledger.entries.collectAsState()
+                if (ledger.isNotEmpty()) {
+                    val gross = ledger.sumOf { it.priceCents * it.units }
+                    // Estimated seller fees (Vinted buyers pay theirs; market sales have none here).
+                    val fees = ledger.sumOf { e ->
+                        val each = when (e.channel) {
+                            "Mercari" -> Math.round(e.priceCents * 0.10)
+                            "Depop" -> Math.round(e.priceCents * 0.033) + 45
+                            "Website" -> Math.round(e.priceCents * 0.029) + 30
+                            else -> 0L
+                        }
+                        each * e.units
+                    }
+                    val units = ledger.sumOf { it.units }
+                    val first = ledger.minOf { it.time }
+                    val since = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US).format(java.util.Date(first))
+                    Surface(
+                        onClick = onInsights,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).doodleCard(variant = 3, seed = 131),
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("🏆 Total sold with DiaLister", style = MaterialTheme.typography.titleMedium)
+                            Text(shop.diasplits.lister.EventStore.money(gross), style = MaterialTheme.typography.displaySmall)
+                            Text(
+                                "about ${shop.diasplits.lister.EventStore.money(gross - fees)} after fees · $units item(s) since $since",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Online money
             item {
                 remember { shop.diasplits.lister.Revenue.load(ctx) }
