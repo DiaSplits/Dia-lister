@@ -154,6 +154,8 @@ object Importer {
 
 /** Order emails from Gmail, read-only, with an app password that stays on this phone. */
 object Mail {
+    /** Port of the phone test's mail server on this phone. */
+    internal var pretend: Int? = null
     const val SHOPS = "aliexpress.com, superbuy.com, buyee.jp, taobao.com, etsy.com, ebay.com, amazon.com, shein.com"
     fun ready(s: Store) = s.str(Keys.GMAIL).isNotBlank() && s.secret(Keys.GMAIL_PW).isNotBlank()
 
@@ -162,7 +164,7 @@ object Mail {
         if (!Gemini.ready(s)) throw AppError("Add your Gemini key in Settings first. It reads the emails.")
         val from = s.str(Keys.MAIL_FROM).ifBlank { SHOPS }.split(",", "\n", " ").map { it.trim() }.filter { it.isNotBlank() }
         val since = Date(System.currentTimeMillis() - days * 86_400_000L)
-        val login = Mailbox.Login(s.str(Keys.GMAIL).trim(), s.secret(Keys.GMAIL_PW).replace(" ", ""))
+        val login = Mailbox.Login(s.str(Keys.GMAIL).trim(), s.secret(Keys.GMAIL_PW).replace(" ", "")).let { l -> pretend?.let { l.copy(host = "127.0.0.1", port = it, secure = false) } ?: l }
         val seen = LinkedHashSet(s.str(Keys.MAIL_SEEN).split(",").filter { it.isNotBlank() })
         fun done(ids: Collection<String>) { if (seen.addAll(ids)) s.setStr(Keys.MAIL_SEEN, seen.toList().takeLast(10000).joinToString(",")) }
         fun open(want: Set<String>, take: (Mailbox.Letter) -> Unit = {}) = Mailbox.fetch(login, from, since, want, progress, { ActivityLog.add(it) }, { Net.pause(s.ctx, it) }, take)

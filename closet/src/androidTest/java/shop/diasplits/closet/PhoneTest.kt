@@ -206,6 +206,44 @@ class PhoneTest {
         } finally { Gemini.base = "https://generativelanguage.googleapis.com"; store.setSecret(Keys.GEMINI, ""); server.close() }
     }
 
+    /** A whole scan: 3 orders among 130 emails, and one cosplay from another shop. */
+    @Test fun o_scansAWholeMailbox() {
+        val ali = "transaction@notice.aliexpress.com"
+        fun order(name: String, sku: String, total: String) = """<table style="color: red"><tr><td class="EDM-ORDER-LOGISTICS-product-name" style="a"><div><span>$name</span></div></td></tr><tr><td class="EDM-ORDER-LOGISTICS-sku">$sku</td><td class="EDM-ORDER-LOGISTICS-sku EDM-ORDER-LOGISTICS-number">x1</td></tr><tr><td class="EDM-ORDER-LOGISTICS-price">$total</td></tr></table>"""
+        fun no(n: Int) = "820000000000000$n"
+        val mails = listOf(
+            FakeImap.Mail("Order ${no(1)}: order confirmed", ali, order("Lucky Star Cosplay Uniform Kona...", "Red, M", "$45.10")), FakeImap.Mail("Order ${no(1)}: order shipped", ali, order("Lucky Star Cosplay Uniform Kona...", "Red, M", "$45.10")),
+            FakeImap.Mail("Order ${no(2)}: order confirmed", ali, order("USB cable 2m", "Black", "$3.00")), FakeImap.Mail("Order ${no(3)}: order shipped", ali, order("Long blue wig", "100cm", "$16.50")), FakeImap.Mail("Order ${no(2)}: cancelled", ali, "x"),
+            FakeImap.Mail("Payment success for your order", "service@superbuy.com", "<p>Parcel PN1 paid</p>"), FakeImap.Mail("Get US \$1.00 off your order", ali, "ad"), FakeImap.Mail("Order the new sofa now", "ads@etsy.com", "ad")) +
+            (1..122).map { FakeImap.Mail(if (it % 3 == 0) "Package UUSC00000000000$it: left the departure region" else "Order ${no(1 + it % 3)}: delivery update", ali, "x") }
+        val box = FakeImap(mails); val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val ai = java.net.ServerSocket(0, 20, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread { while (!ai.isClosed) runCatching { ai.accept().use { s ->
+            val i = s.getInputStream(); val head = StringBuilder(); while (!head.endsWith("\r\n\r\n")) head.append(i.read().toChar())
+            var len = Regex("Content-Length: (\\d+)", RegexOption.IGNORE_CASE).find(head)!!.groupValues[1].toInt(); val b = ByteArrayOutputStream(); while (len-- > 0) b.write(i.read()); val sent = b.toString("UTF-8")
+            val text = when {
+                "Pick the ones to open" in sent -> { asked += "pick"; val n = Regex("(\\d+)\\. \\[superbuy").find(sent)!!.groupValues[1]; """{"open":[$n]}""" }
+                "You read shopping orders" in sent -> { asked += "read"; """{"orders":[{"store":"Superbuy","order_no":"PN1","date":"2026-12-02","currency":"CNY","status":"shipped","total":70,"shipping":70,"items":[]}]}""" }
+                else -> { asked += "sort"; val l = JSONArrayOf(sent); """{"items":[${l.joinToString(",") { (n, name) -> if ("cable" in name) "{\"n\":$n,\"cosplay\":false}" else "{\"n\":$n,\"cosplay\":true,\"series\":\"Lucky Star\",\"character\":\"Konata Izumi\",\"cast\":[\"Konata Izumi\"],\"title\":\"Lucky Star school uniform\"}" }}]}""" }
+            }
+            val out = org.json.JSONObject().put("candidates", org.json.JSONArray().put(org.json.JSONObject().put("content", org.json.JSONObject().put("parts", org.json.JSONArray().put(org.json.JSONObject().put("text", text)))))).toString().toByteArray()
+            s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(out); flush() }
+        } } }.start()
+        store.update { it.copy(purchases = emptyList(), dismissed = emptyList()) }; store.setStr(Keys.MAIL_SEEN, "")
+        store.setStr(Keys.GMAIL, "someone@example.com"); store.setSecret(Keys.GMAIL_PW, "x"); store.setSecret(Keys.GEMINI, "test"); Gemini.base = "http://127.0.0.1:${ai.localPort}"; Mail.pretend = box.port; ActivityLog.clear()
+        try {
+            open(); tap("Purchases"); tap("Find cosplays I bought"); seen("Is this a Lucky Star cosplay?", 60000); shot("90-after-scan")
+            assertEquals(listOf("Order ${no(1)}: order confirmed", "Order ${no(2)}: order confirmed", "Order ${no(3)}: order shipped", "Payment success for your order"), box.opened.toList().distinct().sorted())
+            val p = store.now.purchases.associateBy { it.orderNo }; assertEquals(4, p.size); assertEquals(4, store.now.purchases.size)
+            assertEquals(4510L, p[no(1)]!!.total); assertEquals("Lucky Star school uniform", p[no(1)]!!.name); assertEquals(Stage.SHIPPED, p[no(1)]!!.stage); assertEquals(Stage.REFUNDED, p[no(2)]!!.stage)
+            assertEquals(listOf("pick", "read", "sort"), asked.toList()); assertEquals(1, Cosplays.asks(store.now).size)
+            dev.pressBack(); seen("4 purchases"); shot("91-scan-note"); val before = box.opened.size
+            tap("Find cosplays I bought"); seen("Is this a Lucky Star cosplay?", 30000); dev.pressBack(); seen("No new order emails"); assertEquals(before, box.opened.size)
+        } finally { Mail.pretend = null; Gemini.base = "https://generativelanguage.googleapis.com"; store.setStr(Keys.GMAIL, ""); store.setSecret(Keys.GMAIL_PW, ""); store.setSecret(Keys.GEMINI, ""); box.close(); ai.close() }
+    }
+    /** Number and name of each item in the question sent to Gemini. */
+    private fun JSONArrayOf(sent: String) = org.json.JSONObject(sent).getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getString("text").substringAfter("ITEMS:").trim().let { org.json.JSONArray(it) }.objects().map { it.getInt("n") to it.getString("name") }
+
     @Test fun n_waitsForGemini() {
         assertEquals(35L, Gemini.pauseFor(429, """{"error":{"details":[{"retryDelay": "34.07s"}]}}""")); assertNull(Gemini.pauseFor(429, """{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier","retryDelay":"20s"}"""))
         assertEquals(8L, Gemini.pauseFor(503, "")); assertEquals(20L, Gemini.pauseFor(429, "")); assertNull(Gemini.pauseFor(404, "")); assertNull(Gemini.pauseFor(429, """"retryDelay": "2970.9s"""")) 
@@ -232,7 +270,7 @@ class PhoneTest {
         store.setStr(Keys.GMAIL, "someone@example.com"); store.setSecret(Keys.GMAIL_PW, "not a real one"); store.setSecret(Keys.GEMINI, "test"); ActivityLog.clear()
         try {
             open(); tap("Purchases"); tap("Find cosplays I bought"); shot("80-scanning"); seen("Gmail didn't accept the sign-in", 90000); shot("81-scan-problem")
-            dev.findObject(By.desc("Settings")).click(); seen("Backup"); down("If something goes wrong"); down("Exchange rates are"); tap("Activity log"); seen("Checking order emails"); tap("Problems"); seen("Order emails:"); shot("82-log")
+            dev.findObject(By.desc("Settings")).click(); seen("Backup"); down("If something goes wrong"); down("Exchange rates are"); tap("Activity log"); seen("Checking order emails"); tap("Problems"); seen("Gmail didn't accept"); shot("82-log")
             assertTrue(ActivityLog.entries.value.none { "not a real one" in it.text || "someone@" in it.text })
         } finally { store.setStr(Keys.GMAIL, ""); store.setSecret(Keys.GMAIL_PW, ""); store.setSecret(Keys.GEMINI, "") }
     }
