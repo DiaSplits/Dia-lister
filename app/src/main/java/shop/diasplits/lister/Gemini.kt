@@ -389,6 +389,7 @@ object Learning {
     /** Called whenever a listing is saved: remembers what you wrote so future drafts match it. */
     fun recordFinal(ctx: Context, item: Item) {
         if (item.description.isBlank()) return
+        if (ClosetImport.isFromCloset(Store.get(ctx), item.id)) return // costume wording shouldn't teach the figure style
         // If you kept the AI text exactly, there's nothing new to learn.
         if (item.aiDescription.isNotBlank() &&
             item.description.trim() == item.aiDescription.trim() &&

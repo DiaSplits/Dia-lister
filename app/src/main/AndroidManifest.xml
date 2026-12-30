@@ -60,6 +60,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
+            <!-- A costume sent over from Cesaille's Closet. -->
+            <intent-filter>
+                <action android:name="shop.diasplits.lister.action.ADD_LISTING" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
         <activity

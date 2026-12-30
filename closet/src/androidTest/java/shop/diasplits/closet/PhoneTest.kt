@@ -1,0 +1,138 @@
+package shop.diasplits.closet
+
+import android.content.Intent
+import android.graphics.*
+import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.*
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import shop.diasplits.closet.ui.READ_PAGE
+import shop.diasplits.closet.ui.parsePage
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+class PhoneTest {
+    private val ins = InstrumentationRegistry.getInstrumentation()
+    private val ctx = ins.targetContext
+    private val dev = UiDevice.getInstance(ins)
+    private val store = Store.get(ctx)
+
+    private fun shot(n: String) { dev.waitForIdle(); Thread.sleep(900); dev.executeShellCommand("screencap -p /data/local/tmp/shot-$n.png") }
+    private fun tap(t: String) = (dev.wait(Until.findObject(By.text(t)), 8000) ?: throw AssertionError("No \"$t\" on screen")).click()
+    private fun seen(t: String, ms: Long = 15000) = assertTrue("Expected \"$t\"", dev.wait(Until.hasObject(By.textContains(t)), ms))
+    private fun down(t: String) { repeat(12) { if (dev.hasObject(By.textContains(t))) return; dev.swipe(dev.displayWidth / 2, dev.displayHeight * 3 / 4, dev.displayWidth / 2, dev.displayHeight * 2 / 5, 30); dev.waitForIdle() }; fail("Never scrolled to \"$t\"") }
+
+    private fun photo(bg: Int, fg: Int): String {
+        val b = Bitmap.createBitmap(900, 1250, Bitmap.Config.ARGB_8888); val g = Canvas(b); g.drawColor(bg)
+        val p = Paint(1).apply { color = fg }
+        g.drawPath(Path().apply { moveTo(380f, 260f); lineTo(520f, 260f); lineTo(570f, 560f); lineTo(740f, 1100f); lineTo(160f, 1100f); lineTo(330f, 560f); close() }, p)
+        g.drawCircle(450f, 170f, 80f, p)
+        return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray().let { Media.addImage(store, it)!! }
+    }
+
+    private val moon = Costume(id = "a1b2c3d4-0000-4000-8000-000000000001", name = "Princess Serenity gown", character = "Princess Serenity", series = "Sailor Moon", status = Status.READY, size = "M", condition = "Like new", location = "Hall closet, bag 4", worn = "Once, Tekko 2026")
+
+    @Before fun seed() {
+        dev.wakeUp(); dev.executeShellCommand("wm dismiss-keyguard")
+        val c = moon.copy(photos = listOf(photo(Color.rgb(214, 224, 244), Color.WHITE), photo(Color.rgb(60, 70, 110), Color.rgb(230, 235, 250))))
+        val others = listOf(
+            Costume(id = "b0000000-0000-4000-8000-000000000002", name = "Frieren travel outfit", character = "Frieren", series = "Frieren: Beyond Journey's End", photos = listOf(photo(Color.rgb(205, 220, 205), Color.rgb(250, 250, 245)))),
+            Costume(id = "c0000000-0000-4000-8000-000000000003", name = "Nakano Miku school uniform", character = "Nakano Miku", series = "The Quintessential Quintuplets", status = Status.REPAIR),
+        )
+        fun d(s: String) = Orders.date(s)
+        val ps = listOf(
+            Purchase("p1", c.id, "White satin gown with gold trim", Kind.OUTFIT, How.BOUGHT, Stage.ARRIVED, "AliExpress", date = d("2026-02-03"), price = 8450, shipping = 1210, orderNo = "8123456789"),
+            Purchase("p2", c.id, "Blonde wig, 100 cm with buns", Kind.WIG, How.AGENT, Stage.ARRIVED, "Superbuy", date = d("2026-02-11"), currency = "CNY", price = 18800, rate = 0.1391),
+            Purchase("p3", c.id, "Crescent moon wand", Kind.PROP, How.COMMISSION, Stage.ARRIVED, "Etsy", date = d("2026-03-01"), price = 6500, fees = 520),
+            Purchase("p4", c.id, "White heels", Kind.SHOES, How.BOUGHT, Stage.TO_BUY, "Amazon", price = 3200),
+            Purchase("p5", others[0].id, "Frieren robe and capelet", Kind.OUTFIT, How.AGENT, Stage.SHIPPED, "Superbuy", date = d("2026-11-20"), currency = "CNY", price = 42000, rate = 0.1391),
+            Purchase("p6", "", "Superbuy parcel shipping", Kind.SHIPPING, How.AGENT, Stage.ARRIVED, "Superbuy", date = d("2026-02-20"), currency = "CNY", shipping = 21000, rate = 0.1391, splitTo = listOf("p2", "p5")),
+            Purchase("p7", "", "Red ribbon choker", Kind.ACCESSORY, How.BOUGHT, Stage.ORDERED, "AliExpress", date = d("2026-12-20"), price = 499, flag = "The price wasn't shown, so it was worked out from the order total."),
+        )
+        store.update { Closet(listOf(c) + others, ps) }
+    }
+
+    private fun open() { ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); seen("Princess Serenity gown") }
+
+    @Test fun a_walkThroughAndSendToDiaLister() {
+        open(); shot("01-closet")
+        tap("Purchases"); seen("Red ribbon choker"); shot("02-purchases")
+        tap("Shops"); seen("AliExpress"); shot("03-shops")
+        tap("Closet"); tap("Princess Serenity gown"); seen("all in"); shot("04-costume")
+        down("Crescent moon wand"); shot("05-pieces")
+        dev.pressBack(); tap("Princess Serenity gown"); down("Bag label"); tap("Bag label"); seen("Print with Phomemo"); shot("06-label-small")
+        tap("50 × 80 mm"); shot("07-label-large"); dev.pressBack()
+        down("Sell it"); tap("Sell it"); seen("What's in the sale"); shot("08-sell")
+        dev.findObject(By.clazz("android.widget.EditText")).text = "180"; seen("After Mercari"); dev.pressBack(); if (!dev.hasObject(By.textContains("Asking price"))) tap("Sell it")
+        down("Send to DiaLister"); shot("09-sell-bottom")
+        tap("Send to DiaLister")
+        assertTrue("DiaLister didn't open", dev.wait(Until.hasObject(By.pkg("shop.diasplits.lister")), 20000))
+        dev.wait(Until.findObject(By.res("com.android.permissioncontroller:id/permission_deny_button")), 4000)?.click()
+        seen("Princess Serenity Sailor Moon", 30000); shot("10-dialister")
+        assertEquals(Status.SELLING, store.now.costume(moon.id)!!.status)
+        down("What I paid to put it together"); shot("11-dialister-more")
+        repeat(3) { dev.swipe(dev.displayWidth / 2, dev.displayHeight * 3 / 4, dev.displayWidth / 2, dev.displayHeight / 3, 30); shot("12-dialister-$it") }
+    }
+
+    @Test fun b_darkAndForms() {
+        dev.executeShellCommand("cmd uimode night yes"); open(); shot("20-dark"); dev.executeShellCommand("cmd uimode night no"); Thread.sleep(1000)
+        tap("Purchases"); tap("Red ribbon choker"); seen("What it cost"); shot("21-purchase"); dev.pressBack(); seen("Put on costume")
+        tap("Closet"); tap("Add costume"); seen("New costume"); shot("22-new-costume"); dev.pressBack(); seen("Princess Serenity gown")
+    }
+
+    @Test fun c_labelsScan() {
+        val names = listOf(moon, moon.copy(name = "月野うさぎ セーラームーン 変身コスチューム 豪華版セット", character = "セーラームーン"), moon.copy(name = "A very long costume name that keeps going well past what fits on one small label at all", series = "Some extremely long series title: the second season", location = "Bedroom closet, top rail, bag 12"), moon.copy(name = "X", character = "", series = "", size = "", location = ""))
+        for ((n, c) in names.withIndex()) for (s in Labels.Size.values()) {
+            val b = Labels.draw(c, store.now.pieces(moon.id), s)
+            val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+            val t = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(b.width, b.height, px)))).text
+            assertEquals(moon.id, Labels.find(store.now, t)!!.id)
+            assertFalse(t.contains('\uFFFD'))
+            // Contact sheet for looking at, since /data/data isn't readable from the shell.
+            sheet.drawBitmap(b, if (s == Labels.Size.SMALL) 10f else 350f, 10f + n * 660, null)
+        }
+        val f = Media.addImage(store, ByteArrayOutputStream().also { sheetBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())!!
+        java.io.FileInputStream(store.file(f)).use { i -> ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply { put("_display_name", "sheet.jpg"); put("mime_type", "image/jpeg"); put("relative_path", "Pictures") })!!.let { u -> ctx.contentResolver.openOutputStream(u)!!.use { i.copyTo(it) } } }
+    }
+    private val sheetBmp = Bitmap.createBitmap(770, 2660, Bitmap.Config.ARGB_8888); private val sheet = Canvas(sheetBmp).apply { drawColor(Color.GRAY) }
+
+    @Test fun d_backupRoundTrip() {
+        val before = store.now; val z = File(ctx.cacheDir, "b.zip")
+        Backup.write(store, Uri.fromFile(z)); before.files.forEach { store.file(it).delete() }; store.update { Closet() }
+        Backup.restore(store, Uri.fromFile(z)); assertEquals(before, store.now); assertTrue(before.files.all { store.file(it).length() > 0 })
+        z.writeText("nope"); assertTrue(runCatching { Backup.restore(store, Uri.fromFile(z)) }.isFailure); assertEquals(before, store.now)
+    }
+
+    @Test fun e_readsAShopPage() {
+        val html = """<body><script>var hidden='no'</script><div>Order ID: 81234<br>Mar 4, 2026</div><a href="/item/1.html"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width=80 height=80><img src="https://pics.example/a.jpg" width=80 height=80>Moon dress</a><p style="display:none">secret</p><span>US ${'$'}45.00</span></body>"""
+        val done = CountDownLatch(1); var raw: String? = null
+        ins.runOnMainSync { WebView(ctx).apply { layout(0, 0, 800, 1200); settings.javaScriptEnabled = true
+            webViewClient = object : WebViewClient() { override fun onPageFinished(v: WebView, u: String) { v.evaluateJavascript(READ_PAGE) { raw = it; done.countDown() } } }
+            loadDataWithBaseURL("https://shop.example/orders?token=abc", html, "text/html", "utf-8", null) } }
+        assertTrue(done.await(20, TimeUnit.SECONDS))
+        val p = parsePage(raw)!!
+        assertEquals(listOf("https://shop.example/item/1.html"), p.links); assertEquals(listOf("https://pics.example/a.jpg"), p.images)
+        for (t in listOf("81234", "[LINK 1]", "[IMG 1]", "Moon dress", "45.00")) assertTrue(t, p.text.contains(t))
+        for (t in listOf("secret", "hidden", "token")) assertFalse(t, p.text.contains(t))
+        val m = Mail.mark("""<style>x</style><p>Order&nbsp;5</p><a href="https://s/i?a=1&amp;b=2"><img width=9 src='https://s/p.jpg'>Wig</a>""")
+        assertEquals("https://s/i?a=1&b=2", m.links[0]); assertEquals("https://s/p.jpg", m.images[0]); assertTrue(m.text.contains("Order 5")); assertFalse(m.text.contains("x"))
+    }
+
+    @Test fun f_exchangeRate() {
+        val r = Rates.usd("CNY", Orders.date("2026-02-11")); assertTrue("$r", r in 0.10..0.20)
+        assertTrue(runCatching { Gemini.ask(store.also { it.setSecret(Keys.GEMINI, "wrong") }, "hi") }.exceptionOrNull()!!.message!!.contains("key")); store.setSecret(Keys.GEMINI, "")
+    }
+}

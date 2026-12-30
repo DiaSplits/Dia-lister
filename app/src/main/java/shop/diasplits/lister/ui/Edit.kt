@@ -152,7 +152,8 @@ fun EditScreen(
         mutableStateMapOf<Platform, Boolean>().apply {
             Platform.values().forEach { p ->
                 val st = base.listing(p).state
-                put(p, if (saved != null && base.platforms.isNotEmpty()) st != ListingState.NONE else store.defaultOn(p))
+                put(p, if (saved != null && base.platforms.isNotEmpty()) st != ListingState.NONE
+                    else shop.diasplits.lister.ClosetImport.sites(store, itemId)?.contains(p) ?: store.defaultOn(p))
             }
         }
     }

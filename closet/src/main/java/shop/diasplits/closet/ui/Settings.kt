@@ -1,0 +1,53 @@
+package shop.diasplits.closet.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import shop.diasplits.closet.*
+import java.time.LocalDate
+
+@Composable
+private fun SecretField(label: String, value: String, onChange: (String) -> Unit) =
+    OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+
+@Composable
+fun SettingsScreen(store: Store, closet: Closet, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val job = rememberJob()
+    var key by remember { mutableStateOf(store.secret(Keys.GEMINI)) }
+    var mail by remember { mutableStateOf(store.str(Keys.GMAIL)) }
+    var pw by remember { mutableStateOf(store.secret(Keys.GMAIL_PW)) }
+    var from by remember { mutableStateOf(store.str(Keys.MAIL_FROM).ifBlank { Mail.SHOPS }) }
+    var restore by remember { mutableStateOf<android.net.Uri?>(null) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u -> if (u != null) job.run("Backing up…") { Backup.write(store, u) } }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restore = it }
+    Page("Settings", onBack) {
+        JobLine(job)
+        Heading("Backup")
+        val last = store.str(Keys.BACKUP).toLongOrNull()
+        Hint("Everything is kept on this phone. " + (last?.let { "Last backup ${day(it)}." } ?: "You haven't made a backup yet.") + " Save one to Google Drive now and then.")
+        Button({ save.launch("Cesailles-Closet-${LocalDate.now()}.zip") }, enabled = job.busy == null) { Text("Save a backup") }
+        OutlinedButton({ open.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = job.busy == null) { Text("Restore a backup") }
+
+        Heading("Reading orders")
+        Hint("Google's Gemini reads order pages, emails and receipts, so their text is sent to Google when you tap Read. Use the key from DiaLister, or get one from Google AI Studio.")
+        SecretField("Gemini key", key) { key = it; store.setSecret(Keys.GEMINI, it) }
+        TextButton({ openUrl(ctx, "https://aistudio.google.com/apikey") }) { Text("Get a key") }
+
+        Heading("Order emails")
+        Hint("Uses a Gmail app password, not your normal one. The closet only reads emails from the shops below, and never changes or sends any.")
+        Field("Gmail address", mail) { mail = it.trim(); store.setStr(Keys.GMAIL, mail) }
+        SecretField("App password", pw) { pw = it; store.setSecret(Keys.GMAIL_PW, it) }
+        TextButton({ openUrl(ctx, "https://myaccount.google.com/apppasswords") }) { Text("Make an app password") }
+        Field("Shops to look for", from, lines = 2) { from = it; store.setStr(Keys.MAIL_FROM, it) }
+
+        Heading("About")
+        @Suppress("DEPRECATION") Hint("Version ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName}. Exchange rates are European Central Bank daily rates.")
+    }
+    restore?.let { u -> Confirm("Replace this closet?", "The ${closet.costumes.size} costumes and ${closet.purchases.size} purchases on this phone will be replaced by the ones in the backup.", "Replace", { restore = null }) { restore = null; job.run("Restoring…") { Backup.restore(store, u) } } }
+}

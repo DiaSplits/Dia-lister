@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "DiaLister"
 include(":app")
+include(":closet")

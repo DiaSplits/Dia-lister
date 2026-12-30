@@ -69,7 +69,9 @@ class MainActivity : ComponentActivity() {
                 }
             }.start()
         }
-        handle(intent)
+        // Coming back to an old closet hand-off (rotation, recent apps) must not add it again.
+        if (intent?.action != ClosetImport.ACTION ||
+            (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)) handle(intent)
         setContent {
             DiaTheme {
                 androidx.compose.foundation.layout.Box {
@@ -91,6 +93,10 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             val u = i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
             if (u != null) { shop.diasplits.lister.ui.IncomingShare.pendingInvoice = u; openIncoming.value = true }
+            return
+        }
+        if (i?.action == ClosetImport.ACTION) {
+            ClosetImport.receive(this, i) { id -> deepLink.value = null to id }
             return
         }
         val url = i?.getStringExtra("open_url")

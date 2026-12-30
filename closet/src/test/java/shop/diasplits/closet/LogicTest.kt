@@ -1,0 +1,76 @@
+package shop.diasplits.closet
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class LogicTest {
+    @Test fun money() {
+        assertEquals(123450L, Money.parse("US $1,234.50")); assertEquals(1234L, Money.parse("12,34 €")); assertEquals(198000L, Money.parse("¥1,980"))
+        assertEquals(-250L, Money.parse("-$2.50")); assertEquals(1000L, Money.parse("10")); assertNull(Money.parse("free")); assertEquals("$1,234.50", Money.usd(123450))
+        for (t in listOf(100L, 101L, -7L, 0L)) assertEquals(t, Money.split(t, listOf(333, 333, 1)).sum())
+        assertEquals(listOf(50L, 50L), Money.split(100, listOf(0, 0)))
+    }
+
+    private val reply = """```json
+      {"orders":[{"store":"AliExpress","order_no":"81234","date":"2026-03-04","currency":"USD","status":"shipped","tracking":"LP1","total":61.37,"shipping":4.99,
+       "items":[{"name":"Sailor Moon dress","variant":"M","qty":1,"line_total":45.00,"link":1,"image":2,"kind":"OUTFIT"},{"name":"Blonde wig","qty":1,"line_total":18.38,"link":9,"image":null,"kind":"WIG"}]},
+       {"store":"Superbuy","order_no":"PN5","date":"2026-03-20","currency":"CNY","status":"arrived","total":200,"shipping":200,"items":[]}]}
+      ```"""
+
+    @Test fun ordersAddUpToWhatWasCharged() {
+        val d = Orders.parse(reply, listOf("https://a/1"), listOf("x", "https://a/2.jpg"))
+        assertEquals(3, d.size)
+        assertEquals(6137L, d.take(2).sumOf { it.purchase.total })
+        assertEquals("https://a/1", d[0].purchase.url); assertEquals("", d[1].purchase.url); assertEquals("https://a/2.jpg", d[0].imageUrl)
+        assertEquals(Kind.SHIPPING, d[2].purchase.kind); assertEquals(20000L, d[2].purchase.total); assertEquals(How.AGENT, d[2].purchase.how)
+    }
+
+    @Test fun missingPrices() {
+        fun items(second: String) = Orders.parse("""{"orders":[{"store":"S","currency":"USD","total":30,"shipping":5,"items":[{"name":"a","line_total":10},{"name":"b","line_total":null}$second]}]}""")
+        val one = items(""); assertEquals(1500L, one[1].purchase.price); assertTrue(one[1].purchase.flag.isNotBlank())
+        val two = items(""",{"name":"c","line_total":null}"""); assertEquals(0L, two[1].purchase.price); assertTrue(two[2].purchase.flag.contains("wasn't shown"))
+    }
+
+    @Test fun readingTwiceAddsNothing() {
+        val d = Orders.parse(reply)
+        val a = Orders.merge(Closet(), d); assertEquals(3, a.added.size)
+        val edited = a.closet.put(a.closet.purchases.first { it.name.contains("wig") }.copy(price = 999, costumeId = "c"))
+        val b = Orders.merge(edited, Orders.parse(reply.replace("shipped", "arrived")))
+        assertEquals(0, b.added.size); assertEquals(2, b.updated)
+        val wig = b.closet.purchases.first { it.name.contains("wig") }; assertEquals(999L, wig.price); assertEquals(Stage.ARRIVED, wig.stage); assertEquals("c", wig.costumeId)
+        // An older email must not move it backwards.
+        assertEquals(Stage.ARRIVED, Orders.merge(b.closet, d).closet.purchases.first { it.name.contains("wig") }.stage)
+        val other = Orders.merge(a.closet, Orders.parse(reply.replace("Blonde wig", "Usagi hair").replace("18.38", "17.00"))); assertEquals(1, other.added.size); assertTrue(other.added[0].purchase.flag.contains("81234"))
+        val gone = Orders.merge(Closet(dismissed = d.map { Orders.key(it.purchase) }), d); assertEquals(0, gone.added.size)
+    }
+
+    @Test fun shippingEmailUpdatesTheOrder() {
+        val c = Orders.merge(Closet(), Orders.parse(reply)).closet
+        val mail = Orders.parse("""{"orders":[{"store":"AliExpress","order_no":"81234","status":"arrived","total":null,"shipping":0,"items":[{"name":"Sailor Moon dress cosplay for women","line_total":null},{"name":"Mystery thing","line_total":null}]}]}""")
+        val r = Orders.merge(c, mail)
+        assertEquals(0, r.added.size); assertEquals(1, r.updated); assertEquals(4500L, r.closet.purchases.first { it.name.contains("dress") }.price)
+    }
+
+    @Test fun parcelIsSharedOnceAndExactly() {
+        val dress = Purchase(id = "d", costumeId = "1", price = 3000); val wig = Purchase(id = "w", costumeId = "1", price = 1000)
+        val shoe = Purchase(id = "s", costumeId = "2", price = 6001); val planned = Purchase(id = "p", costumeId = "1", price = 9999, stage = Stage.TO_BUY)
+        val parcel = Purchase(id = "x", kind = Kind.SHIPPING, shipping = 20000, currency = "CNY", rate = 0.1391, splitTo = listOf("d", "w", "s", "p", "gone"))
+        val c = Closet(listOf(Costume(id = "1"), Costume(id = "2")), listOf(dress, wig, shoe, planned, parcel))
+        assertEquals(10001L + 2782, Costs.of(c, "1").cents + Costs.of(c, "2").cents)
+        assertEquals(Costs.of(c, "1").cents, Costs.byKind(c, "1").sumOf { it.second })
+        val noRate = c.put(parcel.copy(rate = 0.0)); assertTrue(Costs.of(noRate, "1").missing); assertEquals(4000L, Costs.of(noRate, "1").cents)
+        // Nothing left to share it with: the parcel's cost comes back instead of vanishing.
+        assertEquals(2782L, Costs.landed(Closet(purchases = listOf(parcel)))["x"]!!.cents)
+        assertEquals(c, Closet.fromJson(org.json.JSONObject(c.toJson().toString())))
+    }
+
+    @Test fun listing() {
+        val c = Costume(id = "abcdef12-0", name = "Moon", character = "Sailor Moon", series = "Sailor Moon", size = "M")
+        val p = listOf(Purchase(id = "1", costumeId = c.id, name = "Dress", kind = Kind.OUTFIT, price = 4500), Purchase(id = "2", costumeId = c.id, name = "Post", kind = Kind.SHIPPING, shipping = 500))
+        val lines = Resale.costLines(Closet(listOf(c), p), p)
+        val d = Resale.description(c, Resale.included(p), lines, true)
+        assertTrue(d.contains("$50.00")); assertFalse(d.contains("Post")); assertFalse(Resale.description(c, p, lines, false).contains("$"))
+        assertEquals("Sailor Moon Cosplay Costume Size M", Resale.title(c, true, p)); assertEquals(Resale.listingId(c, false, p), Resale.listingId(c, false, p.reversed()))
+        assertEquals("CC-ABCDEF12", c.code)
+    }
+}
