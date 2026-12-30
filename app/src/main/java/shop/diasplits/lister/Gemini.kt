@@ -167,7 +167,8 @@ object Gemini {
             }
             // A backup model that rejects the request (wrong name, unsupported setting, not available):
             // skip it for today and try the next one in the list.
-            if (code in listOf(400, 403, 404) && (search || !model.equals(chain.first(), true))) {
+            // The main model too, when Google has retired it (404).
+            if (code == 404 || code in listOf(400, 403) && (search || !model.equals(chain.first(), true))) {
                 Log.w("DiaLister", "Gemini $model refused ($code): ${text.take(300)}")
                 ActivityLog.add("ai", "$model refused the request ($code): ${errorMessage(text).take(150)}")
                 lastRefusal = "$model: " + errorMessage(text)

@@ -66,7 +66,10 @@ object K {
     const val SALES_TAX = "sales_tax_percent"
     fun default(p: Platform) = "default_${p.name}"
     fun connected(p: Platform) = "connected_${p.name}"
-    const val DEFAULT_MODEL = "gemini-2.5-flash"
+    const val DEFAULT_MODEL = "gemini-3.8-flash"
+    /** The default until 1.54. Google has closed it to newer keys. */
+    const val OLD_DEFAULT_MODEL = "gemini-2.5-flash"
+    const val MODEL_SWITCHED = "gemini_model_switched"
 }
 
 class Store private constructor(ctx: Context) {
@@ -75,6 +78,12 @@ class Store private constructor(ctx: Context) {
     private val itemsFile = File(dir, "items.json")
     private val styleFile = File(dir, "style.json")
     private val prefs = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    init {
+        // Settings saved the old default by name, so a new default alone wouldn't reach it. Done once: a model picked later is left alone.
+        if (!prefs.getBoolean(K.MODEL_SWITCHED, false)) prefs.edit().putBoolean(K.MODEL_SWITCHED, true).apply {
+            if (prefs.getString(K.GEMINI_MODEL, "").orEmpty().trim().equals(K.OLD_DEFAULT_MODEL, true)) putString(K.GEMINI_MODEL, K.DEFAULT_MODEL)
+        }.apply()
+    }
 
     private val _items = MutableStateFlow(loadItems())
     val items: StateFlow<List<Item>> = _items
