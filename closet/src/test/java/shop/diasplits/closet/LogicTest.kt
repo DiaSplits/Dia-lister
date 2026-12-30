@@ -135,6 +135,25 @@ class LogicTest {
         assertEquals("Order total\n\$5", AliExpress.trim("Order total\n\$5\nShip to\n1 Main St"))
     }
 
+    @Test fun opensOnlyWhatMatters() {
+        var n = 0L; val ali = "AliExpress <transaction@notice.aliexpress.com>"; val amz = "Amazon.com <shipment-tracking@amazon.com>"
+        fun h(s: String, from: String = ali) = Mailbox.Head("m${++n}", s, n, from)
+        val a = "8200000000000001"; val b = "8200000000000002"; val c = "8200000000000003"; val d = "8200000000000004"
+        val heads = listOf(h("Order $a: order confirmed"), h("Order $a: order shipped"), h("Order $a: delivery update"), h("Order $a: delivery update"), h("Package UUSC000000000000: left the departure region"), h("Your 2 packages have delivery updates"),
+            h("Order $b: order shipped"), h("Order $b: collected by the carrier"), h("Order $c: delivery update"), h("Order $d: order confirmed"), h("Order $d: cancelled"), h("Get US \$1.00 off your order"),
+            h("Your Amazon.com order of \"Long Blue Wig for...\"", amz), h("Delivered: \"Long Blue Wig for...\"", amz), h("Your Amazon.com order has shipped (#112-1234567-1234567)", amz), h("Payment Success", "x@superbuy.com"))
+        val p = MailPlan.make(heads, emptySet(), setOf(c))
+        assertEquals(listOf("Order $d: order confirmed", "Order $b: order shipped", "Order $a: order confirmed"), p.open.map { it.subject })
+        assertEquals(listOf("Payment Success", "Your Amazon.com order of \"Long Blue Wig for...\""), p.unsure.map { it.subject }); assertTrue(p.ai.isEmpty())
+        // Every email ends up somewhere exactly once.
+        assertEquals(heads.map { it.id }.sorted(), (p.open.map { it.id } + p.follow.values.flatten() + p.ai.map { it.id } + p.unsure.map { it.id } + p.skip).sorted())
+        val closet = Closet(purchases = listOf(Purchase("a", orderNo = a, store = "AliExpress"), Purchase("d", orderNo = d, store = "AliExpress"), Purchase("w", store = "Amazon.com", name = "Long Blue Wig for Cosplay"), Purchase("z", store = "Amazon", orderNo = "112-1234567-1234567")))
+        assertEquals(listOf(Stage.SHIPPED, Stage.REFUNDED, Stage.ARRIVED, Stage.SHIPPED), MailPlan.move(closet, p.moves).purchases.map { it.stage })
+        // Next time, an order that was read before isn't opened again.
+        val seen = p.open.map { it.id }.toSet() + p.follow.values.flatten(); assertTrue(MailPlan.make(heads + h("Order $a: delivery update"), seen, emptySet()).open.none { a in it.subject })
+        assertEquals(Stage.ARRIVED, Orders.settle(Closet(purchases = listOf(Purchase(store = "AliExpress", stage = Stage.SHIPPED, date = 1))), 90 * 86_400_000L).purchases[0].stage)
+    }
+
     @Test fun newestVersion() {
         fun refs(vararg t: String) = org.json.JSONArray().apply { t.forEach { put(org.json.JSONObject().put("ref", "refs/tags/$it")) } }
         assertEquals(12, Updater.newest(refs("closet-v2", "closet-v12", "closet-v9", "closet-vtest"))); assertEquals(0, Updater.newest(refs()))

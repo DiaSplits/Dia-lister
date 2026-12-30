@@ -150,7 +150,7 @@ private fun Purchases(store: Store, closet: Closet, push: (Screen) -> Unit) {
             JobLine(job)
             if (job.busy != null) Hint("Keep the closet open until it's done.")
         }
-        if (list.isEmpty()) item { if (closet.purchases.isEmpty()) PuppySays("Nothing fetched yet", "Bring in orders from the Shops tab, or add a purchase by hand.") else PuppySays("Good job!", "Every purchase is on a costume.") }
+        if (list.isEmpty()) item { if (closet.purchases.isEmpty()) PuppySays("Nothing fetched yet", "Bring in orders from the Shops tab, or add a purchase by hand.") else closet.purchases.count { it.costumeId.isBlank() && it.look == Look.OTHER }.let { n -> if (n == 0) PuppySays("Good job!", "Every purchase is on a costume.") else PuppySays("Nothing to sort", "$n purchase${if (n == 1) " doesn't" else "s don't"} look like cosplay. You can still find ${if (n == 1) "it" else "them"} under All.") } }
         items(list, key = { it.id }) { p ->
             PurchaseRow(store, p, landed[p.id], { push(Screen.PurchaseEdit(p.id)) }) {
                 if (all) (closet.costume(p.costumeId)?.name ?: if (p.splitTo.isNotEmpty()) "Shared between ${p.splitTo.size} pieces" else if (p.look == Look.OTHER) "Not cosplay" else "Not on a costume yet").let { Hint(it, Modifier.padding(top = 4.dp)) }

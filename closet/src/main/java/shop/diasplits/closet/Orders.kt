@@ -115,6 +115,15 @@ object Orders {
     /** A delivery update without item details: everything in that order moves forward. */
     fun advance(c: Closet, orderNo: String, stage: Stage): Closet = c.copy(purchases = c.purchases.map { if (norm(it.orderNo) == norm(orderNo) && it.stage != Stage.REFUNDED && it.stage != Stage.TO_BUY && it.stage.ordinal < stage.ordinal) it.copy(stage = stage) else it })
 
+    /** The same for an email that only names the item, cut off. */
+    fun advanceNamed(c: Closet, store: String, start: String, stage: Stage): Closet {
+        val s = norm(start)
+        return c.copy(purchases = c.purchases.map { if (norm(it.store).startsWith(norm(store)) && norm(it.shopName).startsWith(s) && it.stage != Stage.REFUNDED && it.stage != Stage.TO_BUY && it.stage.ordinal < stage.ordinal) it.copy(stage = stage) else it })
+    }
+
+    /** AliExpress doesn't always say when a parcel arrives. Two months on, it has. */
+    fun settle(c: Closet, now: Long): Closet = c.copy(purchases = c.purchases.map { if (it.store == "AliExpress" && it.stage == Stage.SHIPPED && it.date > 0 && now - it.date > 60 * 86_400_000L) it.copy(stage = Stage.ARRIVED) else it })
+
     data class Merged(val closet: Closet, val added: List<Draft>, val updated: Int, val known: Int)
 
     /**

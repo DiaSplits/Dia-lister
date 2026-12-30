@@ -24,6 +24,12 @@ object AliExpress {
         }
     }
 
+    /** The order an email is about. Parcel numbers have letters in them, so tracking emails give null. */
+    fun orderIn(subject: String): String? = Regex("(?<![\\p{L}\\d])\\d{14,20}(?![\\p{L}\\d])").find(subject)?.value
+    fun cancelled(subject: String) = Regex("cancell?ed|order closed", RegexOption.IGNORE_CASE).containsMatchIn(subject)
+    /** The kinds that list the pieces. */
+    fun details(subject: String) = stage(subject) == Stage.ORDERED || (stage(subject) == Stage.SHIPPED && Regex("order shipped", RegexOption.IGNORE_CASE).containsMatchIn(subject))
+
     private fun clean(html: String) = html.replace(Regex("(?s)<[^>]*>"), " ").replace("&nbsp;", " ").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace(Regex("\\s+"), " ").trim()
     private fun cell(html: String, name: String) = Regex("(?s)class=\"[^\"]*$CELL$name\"[^>]*>(.*?)</td>").findAll(html).map { clean(it.groupValues[1]) }
 

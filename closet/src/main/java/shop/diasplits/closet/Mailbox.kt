@@ -24,20 +24,23 @@ import javax.mail.search.ReceivedDateTerm
  */
 object Mailbox {
     data class Login(val user: String, val password: String, val host: String = "imap.gmail.com", val port: Int = 993, val secure: Boolean = true)
+    data class Head(val id: String, val subject: String, val received: Long, val from: String)
     data class Letter(val id: String, val subject: String, val received: Date?, val from: String, val html: String, val plain: String)
-    /** [left] = matching emails beyond the ones downloaded now. */
-    data class Found(val letters: List<Letter>, val left: Int)
 
     private val ORDERISH = Regex("order|receipt|invoice|payment|paid|purchase|ship|parcel|package|deliver|refund|bought|confirm", RegexOption.IGNORE_CASE)
     private const val TRIES = 5
 
-    /** Blocking. [pause] is called before each new try with the number of drops in a row. */
-    fun fetch(login: Login, shops: List<String>, since: Date, seen: Set<String>, max: Int, say: (String) -> Unit = {}, log: (String) -> Unit = {}, pause: (Int) -> Unit = {}): Found {
-        val got = LinkedHashMap<String, Letter>()
+    /**
+     * Blocking. Lists the shops' order emails, and downloads the ones in [want] (newest first), handing each to [take] as it comes.
+     * [pause] is called before each new try with the number of drops in a row.
+     */
+    fun fetch(login: Login, shops: List<String>, since: Date, want: Set<String> = emptySet(), say: (String) -> Unit = {}, log: (String) -> Unit = {}, pause: (Int) -> Unit = {}, take: (Letter) -> Unit = {}): List<Head> {
+        val got = HashSet<String>()
         var drops = 0
         while (true) {
             val before = got.size
-            try { return once(login, shops, since, seen, max, got, say, log) }
+            try { return once(login, shops, since, want, got, say, log, take) }
+            catch (e: Stop) { throw e.why }
             catch (e: AuthenticationFailedException) { log("Gmail refused the sign-in: ${ActivityLog.why(e)}"); throw Blocked("Gmail didn't accept the sign-in. Check the address and app password in Settings.") }
             catch (e: Exception) {
                 if (e !is IOException && e !is MessagingException && e !is IllegalStateException) throw e
@@ -50,38 +53,46 @@ object Mailbox {
         }
     }
 
-    private fun once(login: Login, shops: List<String>, since: Date, seen: Set<String>, max: Int, got: LinkedHashMap<String, Letter>, say: (String) -> Unit, log: (String) -> Unit): Found {
+    /** Keeps trouble in [take] apart from trouble with the connection. */
+    private class Stop(val why: Exception) : RuntimeException(why)
+
+    private fun once(login: Login, shops: List<String>, since: Date, want: Set<String>, got: HashSet<String>, say: (String) -> Unit, log: (String) -> Unit, take: (Letter) -> Unit): List<Head> {
         val kind = if (login.secure) "imaps" else "imap"
         val props = Properties().apply {
             put("mail.store.protocol", kind); put("mail.$kind.connectiontimeout", "20000"); put("mail.$kind.timeout", "60000"); put("mail.$kind.writetimeout", "20000")
+            put("mail.$kind.fetchsize", "1048576") // whole emails at once, not 16 KB at a time
             if (login.secure) { put("mail.imaps.ssl.enable", "true"); put("mail.imaps.ssl.checkserveridentity", "true") }
         }
         val box = Session.getInstance(props).getStore(kind)
         try {
             box.connect(login.host, login.port, login.user, login.password)
             val folder = runCatching { box.getFolder("[Gmail]/All Mail").also { it.open(Folder.READ_ONLY) } }.getOrElse { box.getFolder("INBOX").also { it.open(Folder.READ_ONLY) } }
-            say("Looking for order emails…")
+            if (got.isEmpty()) say("Looking for order emails…")
             val hits = folder.search(AndTerm(OrTerm(shops.map { FromStringTerm(it) }.toTypedArray()), ReceivedDateTerm(ComparisonTerm.GE, since)))
             // One request for all the subjects and dates instead of one for each email.
             folder.fetch(hits, FetchProfile().apply { add(FetchProfile.Item.ENVELOPE) })
-            val todo = hits.filter { ORDERISH.containsMatchIn(it.subject.orEmpty()) }.sortedBy { it.receivedDate }.map { id(it) to it }.filter { it.first !in seen }.distinctBy { it.first }
-            log("Found ${hits.size} shop emails, ${todo.size} new ones about orders")
-            val batch = todo.take(max)
-            for ((i, x) in batch.withIndex()) {
-                val (id, m) = x
-                if (id in got) continue
-                say("Downloading email ${i + 1} of ${batch.size}…")
-                got[id] = try { Letter(id, m.subject.orEmpty(), m.receivedDate, m.from?.firstOrNull()?.toString().orEmpty(), text(m, "text/html", ""), text(m, "text/plain", "\n")) }
+            val orders = hits.filter { ORDERISH.containsMatchIn(it.subject.orEmpty()) }.map { id(it) to it }.distinctBy { it.first }.sortedByDescending { it.second.receivedDate }
+            val batch = orders.filter { it.first in want && it.first !in got }
+            if (batch.isNotEmpty()) folder.fetch(batch.map { it.second }.toTypedArray(), FetchProfile().apply { add(FetchProfile.Item.CONTENT_INFO) })
+            for ((id, m) in batch) {
+                say("Reading email ${got.size + 1} of ${want.size}…")
+                val letter = try { text(m, "text/html", "").let { h -> Letter(id, m.subject.orEmpty(), m.receivedDate, sender(m), h.replace(STYLE, ""), if (h.isBlank()) text(m, "text/plain", "\n") else "") } }
                     catch (e: Exception) {
                         // A dropped connection is tried again; an email that can't be opened is passed over.
                         if (!folder.isOpen) throw e
                         log("Couldn't open \"${m.subject}\": ${ActivityLog.why(e)}")
-                        Letter(id, m.subject.orEmpty(), null, "", "", "")
+                        Letter(id, m.subject.orEmpty(), m.receivedDate, sender(m), "", "")
                     }
+                try { take(letter) } catch (e: Exception) { throw Stop(e) }
+                got += id
             }
-            return Found(batch.mapNotNull { got[it.first] }, todo.size - batch.size)
+            return orders.map { (id, m) -> Head(id, m.subject.orEmpty(), m.receivedDate?.time ?: 0L, sender(m)) }
         } finally { runCatching { box.close() } }
     }
+
+    /** Most of a shop email's size, and none of its content. */
+    private val STYLE = Regex(" style=\"[^\"]*\"")
+    private fun sender(m: Message) = m.from?.firstOrNull()?.toString().orEmpty()
 
     private fun id(m: Message) = ((m as? MimeMessage)?.messageID ?: (m.subject.orEmpty() + m.receivedDate?.time)).hashCode().toString()
 

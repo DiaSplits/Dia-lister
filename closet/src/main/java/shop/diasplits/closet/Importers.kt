@@ -10,13 +10,17 @@ import java.util.Date
 
 /** Gemini reads order pages, emails and receipts, with the same kind of key DiaLister uses. */
 object Gemini {
-    private val BACKUPS = listOf("gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    // From Google's list of current models. The small ones have the most free requests; the bigger one is better at recognising characters.
+    private val SMALL = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash")
+    private val BIG = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    /** Models Google has switched off for this key. */
+    private val gone = java.util.Collections.synchronizedSet(HashSet<String>())
     /** The phone test points this at a pretend Gemini. */
     internal var base = "https://generativelanguage.googleapis.com"
     fun ready(s: Store) = s.secret(Keys.GEMINI).isNotBlank()
 
     /** Blocking. Tries the next model when one is busy, out of free requests or retired. */
-    fun ask(s: Store, prompt: String, file: Pair<String, ByteArray>? = null, pictures: List<Pair<String, ByteArray>> = emptyList()): String {
+    fun ask(s: Store, prompt: String, file: Pair<String, ByteArray>? = null, pictures: List<Pair<String, ByteArray>> = emptyList(), big: Boolean = false): String {
         val key = s.secret(Keys.GEMINI)
         if (key.isBlank()) throw AppError("Add your Gemini key in Settings first. It can be the same one DiaLister uses.")
         val parts = JSONArray().put(JSONObject().put("text", prompt))
@@ -25,24 +29,39 @@ object Gemini {
         val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("maxOutputTokens", 16000)).toString()
         var last = ""; var busy = false
-        for (model in (listOf(s.str(Keys.MODEL).trim()) + BACKUPS).filter { it.isNotBlank() }.distinct()) {
-            val req = Request.Builder().url("$base/v1beta/models/$model:generateContent").header("x-goog-api-key", key).post(body.toRequestBody(Http.JSON)).build()
-            val (code, text) = try { Net.sturdy(s.ctx, "Gemini") { Http.client.newCall(req).execute().use { it.code to it.body?.string().orEmpty() } } }
-                catch (e: java.io.InterruptedIOException) { last = "Gemini took too long to answer. Try again."; busy = true; continue }
-                catch (e: java.io.IOException) { throw Blocked("Couldn't reach Gemini. Check your internet, keep the closet open, and try again.") }
-            if (code in 200..299) {
-                val cand = JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)
-                if (cand?.optString("finishReason") == "MAX_TOKENS") throw AppError("There were too many orders to read at once. Open fewer orders and try again.")
-                val out = cand?.optJSONObject("content")?.optJSONArray("parts").objects().filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
-                if (out.isNotBlank()) return out
-                last = "Gemini gave an empty answer."; ActivityLog.add("$model gave an empty answer"); continue
+        for (round in 1..4) {
+            var wait = 0L // seconds until a per-minute limit lets go; 0 = waiting won't help
+            for (model in (listOf(s.str(Keys.MODEL).trim()) + if (big) BIG else SMALL).filter { it.isNotBlank() && it !in gone }.distinct()) {
+                val req = Request.Builder().url("$base/v1beta/models/$model:generateContent").header("x-goog-api-key", key).post(body.toRequestBody(Http.JSON)).build()
+                val (code, text) = try { Net.sturdy(s.ctx, "Gemini") { Http.client.newCall(req).execute().use { it.code to it.body?.string().orEmpty() } } }
+                    catch (e: java.io.InterruptedIOException) { last = "Gemini took too long to answer. Try again."; busy = true; continue }
+                    catch (e: java.io.IOException) { throw Blocked("Couldn't reach Gemini. Check your internet, keep the closet open, and try again.") }
+                if (code in 200..299) {
+                    val cand = JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)
+                    if (cand?.optString("finishReason") == "MAX_TOKENS") throw AppError("There were too many orders to read at once. Open fewer orders and try again.")
+                    val out = cand?.optJSONObject("content")?.optJSONArray("parts").objects().filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }
+                    if (out.isNotBlank()) return out
+                    last = "Gemini gave an empty answer."; ActivityLog.add("$model gave an empty answer"); continue
+                }
+                val why = runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrDefault("").take(200)
+                ActivityLog.add("$model answered $code: $why")
+                if (code == 401 || code == 403 || (code == 400 && why.contains("API key", true))) throw Blocked("Gemini didn't accept the key. Check it in Settings.")
+                if (code == 404) { gone += model; last = "Gemini has retired $model."; continue }
+                last = if (code == 429) "Gemini's free requests are used up for now." else if (code >= 500) "Gemini is overloaded right now." else "Gemini error $code: $why"
+                if (code == 429 || code >= 500) busy = true
+                pauseFor(code, text)?.let { wait = if (wait == 0L) it else minOf(wait, it) }
             }
-            val why = runCatching { JSONObject(text).getJSONObject("error").optString("message") }.getOrDefault("").take(200)
-            last = if (code == 429) "Gemini's free requests are used up for now. Try again later." else "Gemini error $code: $why"
-            ActivityLog.add("$model answered $code: $why"); if (code == 429 || code >= 500) busy = true
-            if (code == 401 || code == 403 || (code == 400 && why.contains("API key", true))) throw Blocked("Gemini didn't accept the key. Check it in Settings.")
+            if (wait == 0L || round == 4) break
+            Thread.sleep(wait * 1000)
         }
-        throw if (busy) Blocked(last) else AppError(last)
+        throw if (busy) Blocked(last) else AppError(last.ifBlank { "No Gemini model answered. Check the key in Settings." })
+    }
+
+    /** How many seconds to wait before asking again, or null when that won't help today. */
+    fun pauseFor(code: Int, text: String): Long? = when {
+        code >= 500 -> 8L
+        code != 429 || text.contains("PerDay") -> null
+        else -> (Regex("\"retryDelay\"\\s*:\\s*\"([\\d.]+)s\"").find(text) ?: Regex("retry in ([\\d.]+)s").find(text))?.groupValues?.get(1)?.toDoubleOrNull()?.toLong()?.plus(1).let { if (it == null) 20L else it.takeIf { n -> n <= 70 } }
     }
 }
 
@@ -136,49 +155,75 @@ object Importer {
 /** Order emails from Gmail, read-only, with an app password that stays on this phone. */
 object Mail {
     const val SHOPS = "aliexpress.com, superbuy.com, buyee.jp, taobao.com, etsy.com, ebay.com, amazon.com, shein.com"
-    private const val PER_RUN = 150
-    /** Emails that need the AI: each is a request, and the free ones run out. */
-    private const val AI_PER_RUN = 20
     fun ready(s: Store) = s.str(Keys.GMAIL).isNotBlank() && s.secret(Keys.GMAIL_PW).isNotBlank()
 
     fun check(s: Store, days: Int, progress: (String) -> Unit): String {
         if (!ready(s)) throw AppError("Add your Gmail address and app password in Settings first.")
         if (!Gemini.ready(s)) throw AppError("Add your Gemini key in Settings first. It reads the emails.")
         val from = s.str(Keys.MAIL_FROM).ifBlank { SHOPS }.split(",", "\n", " ").map { it.trim() }.filter { it.isNotBlank() }
-        val seen = s.str(Keys.MAIL_SEEN).split(",").filter { it.isNotBlank() }.toMutableList()
+        val since = Date(System.currentTimeMillis() - days * 86_400_000L)
+        val login = Mailbox.Login(s.str(Keys.GMAIL).trim(), s.secret(Keys.GMAIL_PW).replace(" ", ""))
+        val seen = LinkedHashSet(s.str(Keys.MAIL_SEEN).split(",").filter { it.isNotBlank() })
+        fun done(ids: Collection<String>) { if (seen.addAll(ids)) s.setStr(Keys.MAIL_SEEN, seen.toList().takeLast(10000).joinToString(",")) }
+        fun open(want: Set<String>, take: (Mailbox.Letter) -> Unit = {}) = Mailbox.fetch(login, from, since, want, progress, { ActivityLog.add(it) }, { Net.pause(s.ctx, it) }, take)
+        val start = s.now.purchases.size
+        fun added() = (s.now.purchases.size - start).coerceAtLeast(0)
         ActivityLog.add("Checking order emails from the last $days days")
-        val found = Mailbox.fetch(Mailbox.Login(s.str(Keys.GMAIL).trim(), s.secret(Keys.GMAIL_PW).replace(" ", "")), from, Date(System.currentTimeMillis() - days * 86_400_000L), seen.toSet(), PER_RUN,
-            progress, { ActivityLog.add(it) }) { Net.pause(s.ctx, it) }
-        var asked = 0; var waiting = 0
-        var added = 0; var problem: String? = null; var done = 0; var skipped = 0
-        for ((i, m) in found.letters.withIndex()) {
-            progress("Reading email ${i + 1} of ${found.letters.size}…")
+        tidy(s)
+
+        val heads = open(emptySet())
+        val plan = MailPlan.make(heads, seen, MailPlan.known(s.now))
+        ActivityLog.add("Found ${heads.size} emails about orders, ${heads.count { it.id !in seen }} new: ${plan.open.size} AliExpress orders to read, ${plan.unsure.size + plan.ai.size} from other shops to look at, the rest are delivery updates, tracking and ads")
+        if (heads.all { it.id in seen }) return "No new order emails."
+
+        // AliExpress first: it needs no AI, so nothing can run out.
+        val odd = mutableListOf<Mailbox.Letter>(); var failed = 0
+        try { if (plan.open.isNotEmpty()) open(plan.open.map { it.id }.toSet()) { m ->
             try {
-                val before = s.now.purchases.size
-                val ali = if (AliExpress.isFrom(m.from)) AliExpress.read(m.subject, m.html, m.received?.time ?: System.currentTimeMillis()) else null
-                if (ali == null && asked >= AI_PER_RUN) { waiting++; continue }
-                if (ali != null) {
-                    keep(s, m, ali)
-                } else if (m.html.isNotBlank() || m.plain.isNotBlank()) {
-                    asked++
-                    val marked = mark(m.html.ifBlank { m.plain }).let { if (AliExpress.isFrom(m.from)) it.copy(text = AliExpress.trim(it.text)) else it }
-                    val text = "Subject: ${m.subject}\nReceived: ${m.received}\nFrom: ${m.from}\n\n" + marked.text
-                    val kept = Media.addText(s, text)
-                    try { Importer.read(s, "an email from a shop", marked.copy(text = text), receipt = kept) } finally { if (kept !in s.now.files) s.file(kept).delete() }
-                }
-                val new = s.now.purchases.size - before
-                ActivityLog.add("Read \"${m.subject}\": ${if (new == 0) "nothing new" else "$new added"}")
-                added += new; seen += m.id; done++
-                s.setStr(Keys.MAIL_SEEN, seen.takeLast(3000).joinToString(","))
-            } catch (e: Blocked) { problem = e.message; ActivityLog.problem("Stopped at \"${m.subject}\": ${e.message}"); break } // not marked as read, so the next check tries it again
-            catch (e: Exception) { skipped++; ActivityLog.problem("Couldn't read \"${m.subject}\": ${ActivityLog.why(e)}") }
-        }
-        if (problem != null && done == 0) throw Blocked(problem)
-        val left = found.left + found.letters.size - done
-        return when {
-            found.letters.isEmpty() -> "No new order emails."
-            else -> "Read $done emails and added $added purchases." + (if (skipped > 0) " $skipped couldn't be read." else "") + (if (left > skipped) " ${left - skipped} left: check again to go on." else "") + (problem?.let { " Stopped early: $it" } ?: "")
-        }
+                val ali = AliExpress.read(m.subject, m.html, m.received?.time ?: System.currentTimeMillis())
+                if (ali == null) odd += m else { keep(s, m, ali); done(plan.follow[m.id].orEmpty() + m.id) }
+            } catch (e: Exception) { failed++; ActivityLog.problem("Couldn't read \"${m.subject}\": ${ActivityLog.why(e)}") }
+        } } finally { s.update { Orders.settle(MailPlan.move(it, plan.moves), System.currentTimeMillis()) } } // also for what was read before an interruption
+        ActivityLog.add("AliExpress: ${added()} pieces added" + if (odd.isNotEmpty()) ", ${odd.size} emails had a different layout" else "")
+        done(plan.skip)
+
+        // The other shops: first by subject, all at once, then only the ones that could be cosplay.
+        try {
+            val want = plan.ai.toMutableList()
+            for (some in plan.unsure.chunked(80)) {
+                progress("Sorting the other shops' emails…")
+                val pick = Cosplays.pickEmails(s, some.map { it.subject to it.from.substringAfterLast("@").trimEnd('>') })
+                want += some.filterIndexed { i, _ -> i in pick }; done(some.filterIndexed { i, _ -> i !in pick }.map { it.id })
+            }
+            ActivityLog.add("Other shops: ${want.size} emails worth reading")
+            val letters = odd.toMutableList()
+            if (want.isNotEmpty()) open(want.map { it.id }.toSet()) { letters += it }
+            for ((i, m) in letters.withIndex()) {
+                progress("Reading order ${i + 1} of ${letters.size} from other shops…")
+                try {
+                    val before = s.now.purchases.size
+                    if (m.html.isNotBlank() || m.plain.isNotBlank()) {
+                        val marked = mark(m.html.ifBlank { m.plain }).let { if (AliExpress.isFrom(m.from)) it.copy(text = AliExpress.trim(it.text)) else it }
+                        val text = "Subject: ${m.subject}\nReceived: ${m.received}\nFrom: ${m.from}\n\n" + marked.text
+                        val kept = Media.addText(s, text)
+                        try { Importer.read(s, "an email from a shop", marked.copy(text = text), receipt = kept) } finally { if (kept !in s.now.files) s.file(kept).delete() }
+                    }
+                    ActivityLog.add("Read \"${m.subject}\": ${(s.now.purchases.size - before).let { if (it == 0) "nothing new" else "$it added" }}")
+                    done(plan.follow[m.id].orEmpty() + m.id)
+                } catch (e: Blocked) { throw e } // not marked as read, so the next scan tries it again
+                catch (e: Exception) { failed++; ActivityLog.problem("Couldn't read \"${m.subject}\": ${ActivityLog.why(e)}") }
+            }
+        } catch (e: AppError) { throw Blocked((if (added() > 0) "Added ${added()} purchases, then stopped. " else "") + e.message + " Scan again later to go on from here.") }
+        return (if (added() > 0) "Added ${added()} purchases." else "Nothing new to add.") + if (failed > 0) " $failed emails couldn't be read; see the activity log." else ""
+    }
+
+    /** Version 1.5 took parcel tracking emails for orders. Takes those back out, once, unless they were put on a costume. */
+    private fun tidy(s: Store) {
+        if (s.str("tidied").isNotBlank()) return
+        val parcel = Regex("^Subject: (Package [A-Z0-9]+|Your \\d+ packages)\\b")
+        val gone = s.now.purchases.filter { p -> p.costumeId.isBlank() && p.receipts.isNotEmpty() && p.receipts.all { r -> r.endsWith(".txt") && runCatching { parcel.containsMatchIn(s.file(r).readText()) }.getOrDefault(false) } }
+        if (gone.isNotEmpty()) { s.update { c -> gone.fold(c) { a, p -> a.dropPurchase(p.id) } }; ActivityLog.add("Took out ${gone.size} entries made from parcel tracking emails: ${gone.joinToString { it.name }}") }
+        s.setStr("tidied", "1")
     }
 
     /** An AliExpress email that was read on the phone: its pieces with their pictures, and the email as the receipt. */

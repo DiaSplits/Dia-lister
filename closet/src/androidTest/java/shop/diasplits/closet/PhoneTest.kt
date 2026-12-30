@@ -206,6 +206,11 @@ class PhoneTest {
         } finally { Gemini.base = "https://generativelanguage.googleapis.com"; store.setSecret(Keys.GEMINI, ""); server.close() }
     }
 
+    @Test fun n_waitsForGemini() {
+        assertEquals(35L, Gemini.pauseFor(429, """{"error":{"details":[{"retryDelay": "34.07s"}]}}""")); assertNull(Gemini.pauseFor(429, """{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier","retryDelay":"20s"}"""))
+        assertEquals(8L, Gemini.pauseFor(503, "")); assertEquals(20L, Gemini.pauseFor(429, "")); assertNull(Gemini.pauseFor(404, "")); assertNull(Gemini.pauseFor(429, """"retryDelay": "2970.9s"""")) 
+    }
+
     @Test fun m_aliExpressEmail() {
         val png = ByteArrayOutputStream().also { Bitmap.createBitmap(220, 220, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         val server = java.net.ServerSocket(0, 20, java.net.InetAddress.getByName("127.0.0.1"))

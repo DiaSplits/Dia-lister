@@ -81,6 +81,10 @@ fun Heading(t: String, modifier: Modifier = Modifier) = Text(t, modifier.padding
 @Composable
 fun Hint(t: String, modifier: Modifier = Modifier) = Text(t, modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+/** What happened, when nothing is wrong. */
+@Composable
+fun Info(t: String) = Text(t, Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerLowest).padding(12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+
 @Composable
 fun Notice(t: String) = Text(t, Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.tertiaryContainer).padding(12.dp),
     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
@@ -95,12 +99,14 @@ fun Confirm(title: String, text: String, yes: String, onNo: () -> Unit, onYes: (
 class Job(private val scope: kotlinx.coroutines.CoroutineScope) {
     var busy by mutableStateOf<String?>(null)
     var note by mutableStateOf<String?>(null)
+    /** The note is about something that went wrong. */
+    var bad by mutableStateOf(false)
     fun run(doing: String, work: suspend (say: (String) -> Unit) -> String?) {
         if (busy != null) return
-        busy = doing; note = null
+        busy = doing; note = null; bad = false
         scope.launch {
-            note = try { withContext(Dispatchers.IO) { work { busy = it } } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: AppError) { ActivityLog.problem(e.message.orEmpty()); e.message }
-                catch (e: Exception) { ActivityLog.problem("$doing ${ActivityLog.why(e)}"); if (e is java.io.IOException) "The connection dropped. Check your internet and try again." else "Something went wrong. The details are in Settings, under Activity log." }
+            note = try { withContext(Dispatchers.IO) { work { busy = it } } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: AppError) { bad = true; ActivityLog.problem(e.message.orEmpty()); e.message }
+                catch (e: Exception) { bad = true; ActivityLog.problem("$doing ${ActivityLog.why(e)}"); if (e is java.io.IOException) "The connection dropped. Check your internet and try again." else "Something went wrong. The details are in Settings, under Activity log." }
             busy = null
         }
     }
@@ -113,7 +119,7 @@ val Scan = Job(kotlinx.coroutines.MainScope())
     val view = androidx.compose.ui.platform.LocalView.current
     if (j.busy != null) DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
     j.busy?.let { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { LinearProgressIndicator(Modifier.fillMaxWidth()); Hint(it) } }
-    j.note?.let { Notice(it) }
+    j.note?.let { if (j.bad) Notice(it) else Info(it) }
 }
 
 fun openFile(ctx: Context, f: File) {

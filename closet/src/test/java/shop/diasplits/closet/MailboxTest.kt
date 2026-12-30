@@ -43,30 +43,34 @@ class MailboxTest {
             val u = g.setUser("me@example.com", "me@example.com", "pw")
             fun send(from: String, subject: String, body: String) = u.deliver(MimeMessage(Session.getInstance(Properties())).apply {
                 setFrom(InternetAddress(from)); setRecipient(Message.RecipientType.TO, InternetAddress("me@example.com")); setSubject(subject); sentDate = Date(); setContent(body, "text/html; charset=utf-8"); saveChanges() })
-            for (i in 1..6) send("shop@mail.aliexpress.com", "Order $i confirmed", "<p>Lucky Star uniform $i</p>")
+            for (i in 1..6) send("shop@mail.aliexpress.com", "Order $i confirmed", "<p style=\"color: red\">Lucky Star uniform $i</p>")
             send("shop@mail.aliexpress.com", "Big sale today", "<p>ad</p>"); send("friend@example.org", "Your order", "<p>not a shop</p>")
             test(g.imap.port)
         } finally { g.stop() }
     }
 
-    @Test fun findsOnlyNewShopOrders() = server { port ->
-        val r = Mailbox.fetch(login(port), SHOP, week, emptySet(), 4)
-        assertEquals(4, r.letters.size); assertEquals(2, r.left); assertTrue(r.letters.all { "Lucky Star uniform" in it.html && it.subject.startsWith("Order") })
-        val rest = Mailbox.fetch(login(port), SHOP, week, r.letters.map { it.id }.toSet(), 4); assertEquals(2, rest.letters.size); assertEquals(0, rest.left)
+    @Test fun listsAndOpensOnlyWhatIsWanted() = server { port ->
+        val heads = Mailbox.fetch(login(port), SHOP, week); assertEquals(6, heads.size); assertTrue(heads.all { it.subject.startsWith("Order") && it.from == SHOP[0] })
+        val want = heads.take(2); val got = mutableListOf<Mailbox.Letter>()
+        Mailbox.fetch(login(port), SHOP, week, want.map { it.id }.toSet()) { got += it }
+        assertEquals(want.map { it.subject }, got.map { it.subject }); assertTrue(got.all { "Lucky Star uniform" in it.html && "style" !in it.html })
     }
 
     @Test fun carriesOnWhenTheConnectionDrops() = server { port ->
-        val cuts = AtomicInteger(2); val s = shaky(port, cuts); val log = mutableListOf<String>()
-        val r = Mailbox.fetch(login(s.localPort), SHOP, week, emptySet(), 20, log = { log += it })
-        assertEquals((1..6).map { "Order $it confirmed" }.toSet(), r.letters.map { it.subject }.toSet()); assertEquals(6, r.letters.size); assertTrue(r.letters.all { "Lucky Star" in it.html })
+        val want = Mailbox.fetch(login(port), SHOP, week).map { it.id }.toSet()
+        val cuts = AtomicInteger(2); val s = shaky(port, cuts); val log = mutableListOf<String>(); val got = mutableListOf<Mailbox.Letter>()
+        Mailbox.fetch(login(s.localPort), SHOP, week, want, log = { log += it }) { got += it }
+        assertEquals((1..6).map { "Order $it confirmed" }, got.map { it.subject }.sorted()); assertTrue(got.all { "Lucky Star" in it.html })
         assertEquals(log.toString(), 2, log.count { "dropped" in it })
+        // Trouble with what's in an email isn't a connection problem.
+        assertThrows(AppError::class.java) { Mailbox.fetch(login(port), SHOP, week, want) { throw AppError("x") } }
         s.close()
     }
 
     @Test fun givesUpWithAClearMessage() = server { port ->
-        val e = assertThrows(Blocked::class.java) { Mailbox.fetch(login(ServerSocket(0).let { s -> s.localPort.also { s.close() } }), listOf("a.com"), week, emptySet(), 5) }
+        val e = assertThrows(Blocked::class.java) { Mailbox.fetch(login(ServerSocket(0).let { s -> s.localPort.also { s.close() } }), listOf("a.com"), week) }
         assertTrue(e.message!!, "keeps dropping" in e.message!!)
-        val bad = assertThrows(Blocked::class.java) { Mailbox.fetch(login(port).copy(password = "nope"), listOf("a.com"), week, emptySet(), 5) }
+        val bad = assertThrows(Blocked::class.java) { Mailbox.fetch(login(port).copy(password = "nope"), listOf("a.com"), week) }
         assertTrue(bad.message!!, "app password" in bad.message!!)
     }
 }
