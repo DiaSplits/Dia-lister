@@ -89,12 +89,14 @@ fun Root(store: Store, incoming: MutableState<Screen?>) {
     var tab by remember { mutableStateOf(0) }
     val keep = rememberSaveableStateHolder()
     fun push(s: Screen) { stack.add(s) }
-    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun keyOf(depth: Int, s: Screen) = "$depth-${s::class.simpleName}"
+    // A closed screen forgets what was typed in it, so the next one of its kind starts clean.
+    fun pop() { if (stack.size > 1) { val k = keyOf(stack.size, stack.last()); stack.removeAt(stack.lastIndex); keep.removeState(k) } }
     LaunchedEffect(incoming.value) { incoming.value?.let { push(it); incoming.value = null } }
     BackHandler(stack.size > 1) { pop() }
 
     val top = stack.last()
-    keep.SaveableStateProvider("${stack.size}-${top::class.simpleName}") {
+    keep.SaveableStateProvider(keyOf(stack.size, top)) {
         when (top) {
             Screen.Home -> Home(store, closet, tab, { tab = it }, ::push)
             Screen.Settings -> SettingsScreen(store, closet, ::pop)

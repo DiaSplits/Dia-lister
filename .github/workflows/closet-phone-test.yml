@@ -43,6 +43,7 @@ jobs:
           profile: pixel_7
           disable-animations: true
           script: |
+            adb shell settings put global hide_error_dialogs 1
             adb install -r app/build/outputs/apk/release/app-release.apk
             adb install -r closet/build/outputs/apk/debug/closet-debug.apk
             adb install -r closet/build/outputs/apk/androidTest/debug/closet-debug-androidTest.apk

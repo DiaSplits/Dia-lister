@@ -70,7 +70,10 @@ class PhoneTest {
         store.update { Closet(listOf(c) + others, ps) }
     }
 
-    private fun open() { ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); seen("Princess Serenity gown") }
+    private fun open() {
+        // The emulator's own launcher sometimes hangs at startup and puts a dialog over everything.
+        dev.findObject(By.textContains("Close app"))?.click()
+        ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); seen("Princess Serenity gown") }
 
     @Test fun a_walkThroughAndSendToDiaLister() {
         open(); shot("01-closet")
