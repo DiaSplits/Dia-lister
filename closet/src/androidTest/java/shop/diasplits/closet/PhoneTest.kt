@@ -32,7 +32,12 @@ class PhoneTest {
 
     private fun shot(n: String) { dev.waitForIdle(); Thread.sleep(900); dev.executeShellCommand("screencap -p /data/local/tmp/shot-$n.png") }
     private fun tap(t: String) = (dev.wait(Until.findObject(By.text(t)), 8000) ?: throw AssertionError("No \"$t\" on screen")).click()
-    private fun seen(t: String, ms: Long = 15000) = assertTrue("Expected \"$t\"", dev.wait(Until.hasObject(By.textContains(t)), ms))
+    private fun seen(t: String, ms: Long = 15000) {
+        if (dev.wait(Until.hasObject(By.textContains(t)), ms)) return
+        shot("fail-" + t.filter { it.isLetter() }.take(12))
+        val all = dev.findObjects(By.textContains("")).mapNotNull { runCatching { it.text }.getOrNull() }
+        fail("Expected \"$t\" in ${dev.currentPackageName}: $all")
+    }
     private fun down(t: String) { repeat(12) { if (dev.hasObject(By.textContains(t))) return; dev.swipe(dev.displayWidth / 2, dev.displayHeight * 3 / 4, dev.displayWidth / 2, dev.displayHeight * 2 / 5, 30); dev.waitForIdle() }; fail("Never scrolled to \"$t\"") }
 
     private fun photo(bg: Int, fg: Int): String {

@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -31,7 +31,7 @@ jobs:
       - name: Build
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-        run: gradle :closet:testDebugUnitTest :app:assembleDebug :closet:assembleDebug :closet:assembleDebugAndroidTest --stacktrace
+        run: gradle :closet:testDebugUnitTest :app:assembleRelease :closet:assembleRelease :closet:assembleDebug :closet:assembleDebugAndroidTest --stacktrace
       - name: Run on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -43,17 +43,22 @@ jobs:
           profile: pixel_7
           disable-animations: true
           script: |
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r app/build/outputs/apk/release/app-release.apk
             adb install -r closet/build/outputs/apk/debug/closet-debug.apk
             adb install -r closet/build/outputs/apk/androidTest/debug/closet-debug-androidTest.apk
             adb shell am instrument -w shop.diasplits.closet.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
             mkdir -p shots && (adb pull /data/local/tmp shots || true) && (adb pull /sdcard/Pictures shots || true)
             adb logcat -d -s AndroidRuntime:E > shots/crash.txt
+            cat shots/crash.txt
             grep -q "^OK (" result.txt
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: closet-screens
-          path: |
-            shots
-            result.txt
+      # Leaves the screenshots and the app on a throwaway branch, replaced on every run.
+      - name: Keep the results
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out && cp -r shots result.txt out/ || true
+          cp closet/build/outputs/apk/release/*.apk out/CesaillesCloset.apk || true
+          cd out && git init -q && git checkout -q -b closet-test-output && git add -A
+          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Test output for $GITHUB_SHA"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" closet-test-output
