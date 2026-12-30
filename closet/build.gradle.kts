@@ -43,6 +43,8 @@ android {
     lint { abortOnError = false; checkReleaseBuilds = false }
 }
 
+tasks.withType<Test> { testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }
+
 dependencies {
     val bom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(bom)

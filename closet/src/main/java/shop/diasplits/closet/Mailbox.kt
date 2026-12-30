@@ -86,8 +86,16 @@ object Mailbox {
     private fun id(m: Message) = ((m as? MimeMessage)?.messageID ?: (m.subject.orEmpty() + m.receivedDate?.time)).hashCode().toString()
 
     private fun text(p: Part, type: String, between: String): String = when {
-        p.isMimeType(type) -> p.content.toString()
+        p.isMimeType(type) -> words(p)
         p.isMimeType("multipart/*") -> (p.content as Multipart).let { mp -> (0 until mp.count).joinToString(between) { text(mp.getBodyPart(it), type, between) } }
         else -> ""
+    }
+
+    /** Usually a String already. An unusual character set comes back as raw bytes instead. */
+    private fun words(p: Part): String {
+        val c = try { p.content } catch (e: java.io.UnsupportedEncodingException) { p.inputStream }
+        if (c !is java.io.InputStream) return c.toString()
+        val name = runCatching { javax.mail.internet.ContentType(p.contentType).getParameter("charset") }.getOrNull()
+        return c.use { it.readBytes() }.toString(runCatching { charset(javax.mail.internet.MimeUtility.javaCharset(name)) }.getOrDefault(Charsets.UTF_8))
     }
 }
