@@ -42,7 +42,7 @@ class PhoneTest {
         val all = dev.findObjects(By.textContains("")).mapNotNull { runCatching { it.text }.getOrNull() }
         fail("Expected \"$t\" in ${dev.currentPackageName}: $all")
     }
-    private fun down(t: String) { repeat(12) { if (dev.hasObject(By.textContains(t))) return; dev.swipe(dev.displayWidth / 2, dev.displayHeight * 3 / 4, dev.displayWidth / 2, dev.displayHeight * 2 / 5, 30); dev.waitForIdle() }; fail("Never scrolled to \"$t\"") }
+    private fun down(t: String) { repeat(20) { if (dev.hasObject(By.textContains(t))) return; dev.swipe(dev.displayWidth / 2, dev.displayHeight * 3 / 4, dev.displayWidth / 2, dev.displayHeight / 2, 90); dev.waitForIdle() }; shot("fail-scroll"); fail("Never scrolled to \"$t\"") }
 
     private fun photo(bg: Int, fg: Int): String {
         val b = Bitmap.createBitmap(900, 1250, Bitmap.Config.ARGB_8888); val g = Canvas(b); g.drawColor(bg)
