@@ -52,6 +52,9 @@ jobs:
             adb logcat -d -s AndroidRuntime:E > shots/crash.txt
             cat shots/crash.txt
             grep -q "^OK (" result.txt
+            adb uninstall shop.diasplits.closet
+            curl -fsSL -o old.apk https://github.com/DiaSplits/Dia-lister/releases/download/closet-v2/CesaillesCloset.apk
+            adb install old.apk && adb install -r closet/build/outputs/apk/release/closet-release.apk
       # Leaves the screenshots and the app on a throwaway branch, replaced on every run.
       - name: Keep the results
         if: always()

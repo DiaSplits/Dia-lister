@@ -19,10 +19,12 @@ private fun SecretField(label: String, value: String, onChange: (String) -> Unit
 fun SettingsScreen(store: Store, closet: Closet, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val job = rememberJob()
+    val updating = rememberJob()
     var key by remember { mutableStateOf(store.secret(Keys.GEMINI)) }
     var mail by remember { mutableStateOf(store.str(Keys.GMAIL)) }
     var pw by remember { mutableStateOf(store.secret(Keys.GMAIL_PW)) }
     var from by remember { mutableStateOf(store.str(Keys.MAIL_FROM).ifBlank { Mail.SHOPS }) }
+    var update by remember { mutableStateOf<Updater.Update?>(null) }
     var restore by remember { mutableStateOf<android.net.Uri?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u -> if (u != null) job.run("Backing up…") { Backup.write(store, u) } }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restore = it }
@@ -46,8 +48,13 @@ fun SettingsScreen(store: Store, closet: Closet, onBack: () -> Unit) {
         TextButton({ openUrl(ctx, "https://myaccount.google.com/apppasswords") }) { Text("Make an app password") }
         Field("Shops to look for", from, lines = 2) { from = it; store.setStr(Keys.MAIL_FROM, it) }
 
+        Heading("Updates")
+        Hint("You have version ${Updater.current(ctx).second}. The closet looks for a new one each time you open it.")
+        update?.let { UpdateCard(it) } ?: OutlinedButton({ updating.run("Checking for updates…") { val u = Updater.check(ctx); update = u; if (u == null) "You have the newest version." else null } }, enabled = updating.busy == null) { Text("Check for updates") }
+        JobLine(updating)
+
         Heading("About")
-        @Suppress("DEPRECATION") Hint("Version ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName}. Exchange rates are European Central Bank daily rates.")
+        Hint("Exchange rates are European Central Bank daily rates.")
     }
     restore?.let { u -> Confirm("Replace this closet?", "The ${closet.costumes.size} costumes and ${closet.purchases.size} purchases on this phone will be replaced by the ones in the backup.", "Replace", { restore = null }) { restore = null; job.run("Restoring…") { Backup.restore(store, u) } } }
 }

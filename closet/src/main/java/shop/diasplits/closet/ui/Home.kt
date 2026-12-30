@@ -37,7 +37,7 @@ import shop.diasplits.closet.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Home(store: Store, closet: Closet, tab: Int, onTab: (Int) -> Unit, push: (Screen) -> Unit) {
+fun Home(store: Store, closet: Closet, update: Updater.Update?, tab: Int, onTab: (Int) -> Unit, push: (Screen) -> Unit) {
     var scanNote by remember { mutableStateOf<String?>(null) }
     val now by rememberUpdatedState(closet)
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
@@ -66,6 +66,7 @@ fun Home(store: Store, closet: Closet, tab: Int, onTab: (Int) -> Unit, push: (Sc
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             (store.loadProblem ?: scanNote)?.let { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Notice(it) } }
+            update?.let { UpdateCard(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             when (tab) { 0 -> ClosetRail(store, closet, push); 1 -> Purchases(store, closet, push); else -> Shops(store, push, onTab) }
         }
     }

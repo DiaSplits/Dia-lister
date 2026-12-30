@@ -41,7 +41,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
         val store = Store.get(this)
-        Thread { runCatching { store.sweep() } }.start()
+        val fresh = savedInstanceState == null
+        Thread { if (fresh) runCatching { Updater.cleanup(this) }; runCatching { store.sweep() } }.start()
         setContent {
             // The app stays open when the phone goes dark or light, so the status bar icons have to follow.
             val dark = androidx.compose.foundation.isSystemInDarkTheme()
@@ -101,12 +102,16 @@ fun Root(store: Store, incoming: MutableState<Screen?>) {
     // A closed screen forgets what was typed in it, so the next one of its kind starts clean.
     fun pop() { if (stack.size > 1) { val k = keyOf(stack.size, stack.last()); stack.removeAt(stack.lastIndex); keep.removeState(k) } }
     LaunchedEffect(incoming.value) { incoming.value?.let { push(it); incoming.value = null } }
+    // Looks for a new version each time the app is opened. No connection, no problem: it tries again next time.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var update by remember { mutableStateOf<Updater.Update?>(null) }
+    LaunchedEffect(Unit) { update = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { Updater.check(ctx) }.getOrNull() } }
     BackHandler(stack.size > 1) { pop() }
 
     val top = stack.last()
     keep.SaveableStateProvider(keyOf(stack.size, top)) {
         when (top) {
-            Screen.Home -> Home(store, closet, tab, { tab = it }, ::push)
+            Screen.Home -> Home(store, closet, update, tab, { tab = it }, ::push)
             Screen.Settings -> SettingsScreen(store, closet, ::pop)
             is Screen.CostumeView -> closet.costume(top.id)?.let { CostumeScreen(store, closet, it, ::pop, ::push) } ?: LaunchedEffect(top) { pop() }
             is Screen.CostumeEdit -> CostumeEditScreen(store, closet, top.id, onBack = ::pop, onSaved = { new ->

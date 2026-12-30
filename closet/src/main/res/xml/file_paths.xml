@@ -4,4 +4,5 @@
     <cache-path name="camera" path="camera/" />
     <cache-path name="labels" path="labels/" />
     <cache-path name="cards" path="cards/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

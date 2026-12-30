@@ -160,6 +160,18 @@ class PhoneTest {
         server.close()
     }
 
+    @Test fun i_updates() {
+        assertNull(Updater.check(ctx, 9999))
+        val u = Updater.check(ctx, 1)!!; assertTrue(u.code >= 2); assertTrue(u.url.contains("CesaillesCloset"))
+        assertTrue(runCatching { Updater.download(ctx, u.copy(url = u.url.substringBefore("/releases/") + "/releases/download/v153/DiaLister.apk")) {} }.exceptionOrNull() is AppError)
+        dev.executeShellCommand("appops set ${ctx.packageName} REQUEST_INSTALL_PACKAGES allow")
+        Updater.pretend = 1
+        try {
+            open(); seen("is ready", 20000); shot("50-update-ready")
+            tap("Update"); seen("update this app", 60000); shot("51-android-update"); dev.pressBack()
+        } finally { Updater.pretend = null }
+    }
+
     @Test fun g_emptyCloset() {
         store.update { Closet() }
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))

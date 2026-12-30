@@ -76,6 +76,11 @@ class LogicTest {
         assertEquals(p, Purchase.fromJson(p.toJson())); assertTrue("c.jpg" in Closet(purchases = listOf(p)).files)
     }
 
+    @Test fun newestVersion() {
+        fun refs(vararg t: String) = org.json.JSONArray().apply { t.forEach { put(org.json.JSONObject().put("ref", "refs/tags/$it")) } }
+        assertEquals(12, Updater.newest(refs("closet-v2", "closet-v12", "closet-v9", "closet-vtest"))); assertEquals(0, Updater.newest(refs()))
+    }
+
     @Test fun listing() {
         val c = Costume(id = "abcdef12-0", name = "Moon", character = "Sailor Moon", series = "Sailor Moon", size = "M")
         val p = listOf(Purchase(id = "1", costumeId = c.id, name = "Dress", kind = Kind.OUTFIT, price = 4500), Purchase(id = "2", costumeId = c.id, name = "Post", kind = Kind.SHIPPING, shipping = 500))
