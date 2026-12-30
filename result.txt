@@ -1,0 +1,24 @@
+
+shop.diasplits.closet.PhoneTest:.
+
+Time: 83.735
+
+OK (1 test)
+
+
+
+shop.diasplits.closet.PhoneTest:.
+
+Time: 69.418
+
+OK (1 test)
+
+
+
+shop.diasplits.closet.PhoneTest:.
+
+Time: 65.426
+
+OK (1 test)
+
+
