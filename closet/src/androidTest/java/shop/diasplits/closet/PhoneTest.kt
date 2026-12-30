@@ -148,10 +148,10 @@ class PhoneTest {
         open(); tap("Purchases"); tap("Red ribbon choker"); seen("What it cost"); down("Get it from the listing"); tap("Get it from the listing")
         seen("Pick the chart"); Thread.sleep(3000); tap("Pick the chart"); seen("Which one is the size chart"); shot("40-pick-chart")
         (dev.wait(Until.findObject(By.desc("Listing picture 1")), 8000) ?: throw AssertionError("No picture offered")).click()
-        seen("Measurements for your size"); shot("41-chart-saved")
+        seen("Size you bought"); shot("41-chart-saved")
         down("Get it from the listing"); tap("Get it from the listing"); seen("Snap the screen"); Thread.sleep(2000)
         repeat(14) { dev.swipe(dev.displayWidth / 2, dev.displayHeight * 6 / 10, dev.displayWidth / 2, dev.displayHeight * 2 / 10, 15) }; Thread.sleep(1500); shot("42-listing-bottom")
-        tap("Snap the screen"); seen("Measurements for your size"); tap("Save")
+        tap("Snap the screen"); seen("Size you bought"); tap("Save")
         for (i in 1..20) { if (store.now.purchase("p7")!!.charts.size == 2) break; Thread.sleep(250) }
         val got = store.now.purchase("p7")!!.charts
         assertEquals(2, got.size)
