@@ -99,13 +99,19 @@ class Job(private val scope: kotlinx.coroutines.CoroutineScope) {
         if (busy != null) return
         busy = doing; note = null
         scope.launch {
-            note = try { withContext(Dispatchers.IO) { work { busy = it } } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.message ?: "Something went wrong." }
+            note = try { withContext(Dispatchers.IO) { work { busy = it } } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: AppError) { ActivityLog.problem(e.message.orEmpty()); e.message }
+                catch (e: Exception) { ActivityLog.problem("$doing ${ActivityLog.why(e)}"); if (e is java.io.IOException) "The connection dropped. Check your internet and try again." else "Something went wrong. The details are in Settings, under Activity log." }
             busy = null
         }
     }
 }
+/** Scans go on when another tab is opened, and only one runs at a time. */
+val Scan = Job(kotlinx.coroutines.MainScope())
 @Composable fun rememberJob(): Job { val s = rememberCoroutineScope(); return remember { Job(s) } }
 @Composable fun JobLine(j: Job) {
+    // The phone going to sleep would cut the connection.
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (j.busy != null) DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
     j.busy?.let { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { LinearProgressIndicator(Modifier.fillMaxWidth()); Hint(it) } }
     j.note?.let { Notice(it) }
 }

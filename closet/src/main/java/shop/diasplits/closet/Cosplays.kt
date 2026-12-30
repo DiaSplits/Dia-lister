@@ -88,6 +88,7 @@ object Cosplays {
         ITEMS:
         """.trimIndent() + "\n$list")
             s.update { apply(it, some.map { p -> p.id }, reply) }
+            ActivityLog.add("Looked over ${some.size} unsorted purchases for cosplay")
         }
     }
 

@@ -25,6 +25,7 @@ sealed interface Screen {
     data object Home : Screen
     data object Settings : Screen
     data object Ask : Screen
+    data object Log : Screen
     data class CostumeView(val id: String) : Screen
     data class CostumeEdit(val id: String) : Screen
     data class PurchaseEdit(val id: String, val draft: Purchase? = null) : Screen
@@ -114,7 +115,8 @@ fun Root(store: Store, incoming: MutableState<Screen?>) {
         when (top) {
             Screen.Home -> Home(store, closet, update, tab, { tab = it }, ::push)
             Screen.Ask -> AskScreen(store, closet, ::pop)
-            Screen.Settings -> SettingsScreen(store, closet, ::pop)
+            Screen.Settings -> SettingsScreen(store, closet, { push(Screen.Log) }, ::pop)
+            Screen.Log -> LogScreen(::pop)
             is Screen.CostumeView -> closet.costume(top.id)?.let { CostumeScreen(store, closet, it, ::pop, ::push) } ?: LaunchedEffect(top) { pop() }
             is Screen.CostumeEdit -> CostumeEditScreen(store, closet, top.id, onBack = ::pop, onSaved = { new ->
                 pop(); if (new) push(Screen.CostumeView(top.id))

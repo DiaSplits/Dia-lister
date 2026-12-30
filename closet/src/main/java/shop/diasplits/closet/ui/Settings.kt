@@ -16,7 +16,7 @@ private fun SecretField(label: String, value: String, onChange: (String) -> Unit
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, colors = boxColors(), visualTransformation = PasswordVisualTransformation())
 
 @Composable
-fun SettingsScreen(store: Store, closet: Closet, onBack: () -> Unit) {
+fun SettingsScreen(store: Store, closet: Closet, onLog: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val job = rememberJob()
     val updating = rememberJob()
@@ -52,6 +52,10 @@ fun SettingsScreen(store: Store, closet: Closet, onBack: () -> Unit) {
         Hint("You have version ${Updater.current(ctx).second}. The closet looks for a new one each time you open it.")
         update?.let { UpdateCard(it) } ?: OutlinedButton({ updating.run("Checking for updates…") { val u = Updater.check(ctx); update = u; if (u == null) "You have the newest version." else null } }, enabled = updating.busy == null) { Text("Check for updates") }
         JobLine(updating)
+
+        Heading("If something goes wrong")
+        Hint("The activity log keeps what the closet did and any errors. Share it to get help with a problem.")
+        OutlinedButton(onLog) { Text("Activity log") }
 
         Heading("About")
         Hint("Exchange rates are European Central Bank daily rates.")

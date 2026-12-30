@@ -62,7 +62,7 @@ class Store private constructor(val ctx: Context) {
 
     companion object {
         @Volatile private var inst: Store? = null
-        fun get(ctx: Context): Store = inst ?: synchronized(this) { inst ?: Store(ctx.applicationContext).also { inst = it } }
+        fun get(ctx: Context): Store = inst ?: synchronized(this) { inst ?: Store(ctx.applicationContext).also { inst = it; ActivityLog.init(ctx.applicationContext) } }
     }
 }
 
@@ -77,4 +77,6 @@ object Keys {
     const val BACKUP = "last_backup"
 }
 
-class AppError(message: String) : Exception(message)
+open class AppError(message: String) : Exception(message)
+/** Nothing more can be read until this is sorted out: no connection, a refused key, no free requests left. */
+class Blocked(message: String) : AppError(message)

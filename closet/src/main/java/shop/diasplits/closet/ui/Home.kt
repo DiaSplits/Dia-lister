@@ -138,14 +138,17 @@ private fun Bag(store: Store, c: Costume, total: Costs.Cost, pieces: Int, listin
 private fun Purchases(store: Store, closet: Closet, push: (Screen) -> Unit) {
     var all by rememberSaveable { mutableStateOf(false) }
     var sorting by remember { mutableStateOf<String?>(null) }
-    val job = rememberJob()
+    val job = Scan
+    var ran by remember { mutableStateOf(false) }
+    LaunchedEffect(job.busy) { if (job.busy != null) ran = true else if (ran) { ran = false; if (Cosplays.asks(store.now).isNotEmpty()) push(Screen.Ask) } }
     val landed = remember(closet) { Costs.landed(closet) }
     val list = if (all) closet.purchases.sortedByDescending { it.date } else closet.inbox
     LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Chips(listOf(false, true), all, { if (it) "All (${closet.purchases.size})" else "Unsorted (${closet.inbox.size})" }) { all = it } }
         item {
-            FilledTonalButton({ job.run("Looking for cosplays…") { say -> Cosplays.scan(store, say).also { if (Cosplays.asks(store.now).isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { push(Screen.Ask) } } } }, Modifier.fillMaxWidth(), enabled = job.busy == null) { Text("Find cosplays I bought") }
+            FilledTonalButton({ job.run("Looking for cosplays…") { say -> Cosplays.scan(store, say) } }, Modifier.fillMaxWidth(), enabled = job.busy == null) { Text("Find cosplays I bought") }
             JobLine(job)
+            if (job.busy != null) Hint("Keep the closet open until it's done.")
         }
         if (list.isEmpty()) item { if (closet.purchases.isEmpty()) PuppySays("Nothing fetched yet", "Bring in orders from the Shops tab, or add a purchase by hand.") else PuppySays("Good job!", "Every purchase is on a costume.") }
         items(list, key = { it.id }) { p ->
@@ -192,7 +195,8 @@ private fun Shops(store: Store, push: (Screen) -> Unit, onTab: (Int) -> Unit) {
             Hint(if (Mail.ready(store)) "Reads order, shipping and refund emails from ${store.str(Keys.GMAIL)}." else "Connect Gmail in Settings to bring in orders from their emails.")
             if (Mail.ready(store)) {
                 Chips(listOf(30, 90, 365), days, { if (it == 365) "Last year" else "Last $it days" }) { days = it }
-                Button({ job.run("Connecting to Gmail…") { say -> Mail.check(store, days, say) } }, enabled = job.busy == null) { Text("Check emails") }
+                Button({ Scan.run("Connecting to Gmail…") { say -> Mail.check(store, days, say) } }, enabled = Scan.busy == null) { Text("Check emails") }
+                JobLine(Scan)
             } else TextButton({ push(Screen.Settings) }) { Text("Open Settings") }
         }
         item {
@@ -200,6 +204,6 @@ private fun Shops(store: Store, push: (Screen) -> Unit, onTab: (Int) -> Unit) {
             Hint("Pick a PDF, photo or screenshot of an order. You can also share one here from any app, or share a listing's link to save it.")
             Button({ file.launch("*/*") }, enabled = job.busy == null && Gemini.ready(store), modifier = Modifier.padding(top = 8.dp)) { Text("Read a receipt") }
         }
-        if (job.note != null && job.busy == null) item { TextButton({ onTab(1) }) { Text("See purchases") } }
+        if ((job.note != null || Scan.note != null) && job.busy == null && Scan.busy == null) item { TextButton({ onTab(1) }) { Text("See purchases") } }
     }
 }
