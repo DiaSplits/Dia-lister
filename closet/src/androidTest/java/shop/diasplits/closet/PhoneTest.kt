@@ -205,11 +205,28 @@ class PhoneTest {
         } finally { Gemini.base = "https://generativelanguage.googleapis.com"; store.setSecret(Keys.GEMINI, ""); server.close() }
     }
 
+    @Test fun m_aliExpressEmail() {
+        val png = ByteArrayOutputStream().also { Bitmap.createBitmap(220, 220, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val server = java.net.ServerSocket(0, 20, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread { while (!server.isClosed) runCatching { server.accept().use { s ->
+            s.getInputStream().bufferedReader().let { r -> while (!r.readLine().isNullOrEmpty()) {} }
+            s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${png.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(png); flush() }
+        } } }.start()
+        fun letter(what: String) = Mailbox.Letter(what, "Order 8200000000000001: $what", java.util.Date(Orders.date("2026-12-28")), "AliExpress <transaction@notice.aliexpress.com>",
+            """<img src="http://127.0.0.1:${server.localPort}/i.png"><td class="EDM-ORDER-LOGISTICS-product-name" style="a"><div><span>Lucky Star Cosplay Costume Kona...</span></div></td><td class="EDM-ORDER-LOGISTICS-sku">Red, M</td><td class="EDM-ORDER-LOGISTICS-sku EDM-ORDER-LOGISTICS-number">x1</td><table><tr><td class="EDM-ORDER-LOGISTICS-price-text">Order total</td></tr><tr><td class="EDM-ORDER-LOGISTICS-price">$45.10</td></tr><tr><td>Ship to</td></tr><tr><td>1 Main St</td></tr></table>""", "")
+        for (w in listOf("order confirmed", "order shipped")) letter(w).let { Mail.keep(store, it, AliExpress.read(it.subject, it.html, it.received!!.time)!!) }
+        server.close()
+        val p = store.now.purchases.single { it.orderNo == "8200000000000001" }
+        assertEquals(4510L, p.total); assertEquals(Stage.SHIPPED, p.stage); assertEquals("M", p.size); assertEquals(1, p.photos.size); assertTrue(Media.small(store.file(p.photos[0]))!!.size > 100)
+        val text = store.file(p.receipts.single()).readText(); assertTrue(text, "45.10" in text && "Main St" !in text)
+        open(); tap("Purchases"); seen("Lucky Star Cosplay Costume"); shot("83-from-email")
+    }
+
     @Test fun l_activityLog() {
         store.setStr(Keys.GMAIL, "someone@example.com"); store.setSecret(Keys.GMAIL_PW, "not a real one"); store.setSecret(Keys.GEMINI, "test"); ActivityLog.clear()
         try {
             open(); tap("Purchases"); tap("Find cosplays I bought"); shot("80-scanning"); seen("Gmail didn't accept the sign-in", 90000); shot("81-scan-problem")
-            dev.findObject(By.desc("Settings")).click(); seen("Backup"); down("If something goes wrong"); down("Exchange rates are"); tap("Activity log"); seen("Checking order emails"); shot("82-log")
+            dev.findObject(By.desc("Settings")).click(); seen("Backup"); down("If something goes wrong"); down("Exchange rates are"); tap("Activity log"); seen("Checking order emails"); tap("Problems"); seen("Order emails:"); shot("82-log")
             assertTrue(ActivityLog.entries.value.none { "not a real one" in it.text || "someone@" in it.text })
         } finally { store.setStr(Keys.GMAIL, ""); store.setSecret(Keys.GMAIL_PW, ""); store.setSecret(Keys.GEMINI, "") }
     }

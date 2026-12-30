@@ -158,11 +158,7 @@ object Mail {
                 val ali = if (AliExpress.isFrom(m.from)) AliExpress.read(m.subject, m.html, m.received?.time ?: System.currentTimeMillis()) else null
                 if (ali == null && asked >= AI_PER_RUN) { waiting++; continue }
                 if (ali != null) {
-                    if (ali.drafts.isEmpty()) s.update { Orders.advance(it, ali.orderNo, ali.stage) }
-                    else {
-                        val kept = Media.addText(s, "Subject: ${m.subject}\nReceived: ${m.received}\nFrom: ${m.from}\n\n" + AliExpress.trim(mark(m.html).text))
-                        try { Importer.add(s, ali.drafts.map { it.copy(purchase = it.purchase.copy(receipts = listOf(kept))) }) } finally { if (kept !in s.now.files) s.file(kept).delete() }
-                    }
+                    keep(s, m, ali)
                 } else if (m.html.isNotBlank() || m.plain.isNotBlank()) {
                     asked++
                     val marked = mark(m.html.ifBlank { m.plain }).let { if (AliExpress.isFrom(m.from)) it.copy(text = AliExpress.trim(it.text)) else it }
@@ -183,6 +179,13 @@ object Mail {
             found.letters.isEmpty() -> "No new order emails."
             else -> "Read $done emails and added $added purchases." + (if (skipped > 0) " $skipped couldn't be read." else "") + (if (left > skipped) " ${left - skipped} left: check again to go on." else "") + (problem?.let { " Stopped early: $it" } ?: "")
         }
+    }
+
+    /** An AliExpress email that was read on the phone: its pieces with their pictures, and the email as the receipt. */
+    fun keep(s: Store, m: Mailbox.Letter, ali: AliExpress.Read) {
+        if (ali.drafts.isEmpty()) { s.update { Orders.advance(it, ali.orderNo, ali.stage) }; return }
+        val kept = Media.addText(s, "Subject: ${m.subject}\nReceived: ${m.received}\nFrom: ${m.from}\n\n" + AliExpress.trim(mark(m.html).text))
+        try { Importer.add(s, ali.drafts.map { it.copy(purchase = it.purchase.copy(receipts = listOf(kept))) }) } finally { if (kept !in s.now.files) s.file(kept).delete() }
     }
 
     fun mark(html: String): Marked {

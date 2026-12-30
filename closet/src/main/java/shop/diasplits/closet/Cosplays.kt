@@ -106,9 +106,9 @@ object Cosplays {
     fun scan(s: Store, say: (String) -> Unit): String? {
         if (!Gemini.ready(s)) throw AppError("Add your Gemini key in Settings first. It tells cosplay from everything else.")
         // A mail problem shouldn't stop it from looking at what's already here.
-        val mail = if (!Mail.ready(s)) "Connect Gmail in Settings to look through your order emails too." else try { Mail.check(s, 365, say) } catch (e: AppError) { e.message }
+        val mail = if (!Mail.ready(s)) "Connect Gmail in Settings to look through your order emails too." else try { Mail.check(s, 365, say) } catch (e: AppError) { ActivityLog.problem("Order emails: ${e.message}"); e.message }
         say("Looking for cosplays…")
-        val stuck = try { sort(s); null } catch (e: AppError) { e.message }
+        val stuck = try { sort(s); null } catch (e: AppError) { ActivityLog.problem("Looking for cosplays: ${e.message}"); e.message }
         return listOfNotNull(mail, stuck, if (stuck == null && asks(s.now).isEmpty()) "No new cosplays found." else null).joinToString(" ")
     }
 }
