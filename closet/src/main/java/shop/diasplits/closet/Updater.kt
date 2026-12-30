@@ -14,6 +14,7 @@ import java.io.File
 object Updater {
     // DiaLister's releases live in the same place, so the closet's are found by their own tags.
     private const val REPO = "https://api.github.com/repos/DiaSplits/Dia-lister"
+    private const val SITE = "https://github.com/DiaSplits/Dia-lister"
     private const val TAG = "closet-v"
 
     data class Update(val code: Int, val name: String, val url: String)
@@ -32,13 +33,30 @@ object Updater {
     internal var pretend: Int? = null
 
     /** Blocking. Null if this is already the newest. */
-    fun check(ctx: Context, have: Int = pretend ?: current(ctx).first): Update? {
+    fun check(ctx: Context, have: Int = pretend ?: current(ctx).first): Update? = try { viaApi(have) } catch (e: Exception) {
+        // GitHub only answers so many of those per internet address, and a VPN's is shared. The public release list isn't limited.
+        ActivityLog.add("Checking for updates another way: ${ActivityLog.why(e)}")
+        viaList(have)
+    }
+
+    private fun viaApi(have: Int): Update? {
         val code = newest(JSONArray(get("/git/matching-refs/tags/$TAG")))
         if (code <= have) return null
         val o = JSONObject(get("/releases/tags/$TAG$code"))
         val apk = o.optJSONArray("assets").objects().firstOrNull { it.optString("name").endsWith(".apk") } ?: return null
         return Update(code, o.optString("name").substringAfterLast(" ").ifBlank { "build $code" }, apk.getString("browser_download_url"))
     }
+
+    internal fun viaList(have: Int): Update? {
+        val r = Request.Builder().url("$SITE/releases.atom").build()
+        val feed = Http.client.newCall(r).execute().use { if (!it.isSuccessful) throw AppError("Couldn't check for updates (GitHub ${it.code}). Try again later."); it.body?.string().orEmpty() }
+        return newestInList(feed)?.takeIf { it.code > have }
+    }
+
+    fun newestInList(feed: String): Update? = feed.split("<entry>").drop(1).mapNotNull { e ->
+        val code = Regex("/releases/tag/$TAG(\\d+)\"").find(e)?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
+        Update(code, Regex("<title>(.*?)</title>").find(e)?.groupValues?.get(1).orEmpty().substringAfterLast(" ").ifBlank { "build $code" }, "$SITE/releases/download/$TAG$code/CesaillesCloset.apk")
+    }.maxByOrNull { it.code }
 
     private fun dir(ctx: Context) = File(ctx.cacheDir, "updates")
 

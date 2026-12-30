@@ -138,6 +138,9 @@ class LogicTest {
     @Test fun newestVersion() {
         fun refs(vararg t: String) = org.json.JSONArray().apply { t.forEach { put(org.json.JSONObject().put("ref", "refs/tags/$it")) } }
         assertEquals(12, Updater.newest(refs("closet-v2", "closet-v12", "closet-v9", "closet-vtest"))); assertEquals(0, Updater.newest(refs()))
+        fun entry(tag: String, title: String) = "<entry><link rel=\"alternate\" href=\"https://github.com/a/b/releases/tag/$tag\"/><title>$title</title></entry>"
+        val u = Updater.newestInList("<feed><title>x</title>" + entry("v153", "DiaLister 1.54") + entry("closet-v9", "Cesaille's Closet 1.9") + entry("closet-v10", "Cesaille's Closet 2.0"))!!
+        assertEquals(10, u.code); assertEquals("2.0", u.name); assertTrue(u.url.endsWith("/releases/download/closet-v10/CesaillesCloset.apk")); assertNull(Updater.newestInList(entry("v153", "DiaLister 1.54")))
     }
 
     @Test fun listing() {

@@ -164,6 +164,7 @@ class PhoneTest {
     @Test fun i_updates() {
         assertNull(Updater.check(ctx, 9999))
         val u = Updater.check(ctx, 1)!!; assertTrue(u.code >= 2); assertTrue(u.url.contains("CesaillesCloset"))
+        assertEquals(u, Updater.viaList(1)) // both ways of looking agree
         assertTrue(runCatching { Updater.download(ctx, u.copy(url = u.url.substringBefore("/releases/") + "/releases/download/v153/DiaLister.apk")) {} }.exceptionOrNull() is AppError)
         dev.executeShellCommand("appops set ${ctx.packageName} REQUEST_INSTALL_PACKAGES allow")
         Updater.pretend = 1
