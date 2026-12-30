@@ -118,9 +118,21 @@ class PhoneTest {
             sheet.drawBitmap(b, if (s == Labels.Size.SMALL) 10f else 350f, 10f + n * 660, null)
         }
         val f = Media.addImage(store, ByteArrayOutputStream().also { sheetBmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())!!
-        java.io.FileInputStream(store.file(f)).use { i -> ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply { put("_display_name", "sheet.jpg"); put("mime_type", "image/jpeg"); put("relative_path", "Pictures") })!!.let { u -> ctx.contentResolver.openOutputStream(u)!!.use { i.copyTo(it) } } }
+        keep(store.file(f), "sheet.jpg")
+        keep(Handoff.costCard(ctx, moon.name, Resale.costLines(store.now, store.now.pieces(moon.id)), "Bought Feb 3, 2026 to Mar 1, 2026"), "card.jpg")
     }
     private val sheetBmp = Bitmap.createBitmap(770, 2660, Bitmap.Config.ARGB_8888); private val sheet = Canvas(sheetBmp).apply { drawColor(Color.GRAY) }
+
+    private fun keep(f: File, name: String) = f.inputStream().use { i ->
+        val v = android.content.ContentValues().apply { put("_display_name", name); put("mime_type", "image/jpeg"); put("relative_path", "Pictures") }
+        ctx.contentResolver.openOutputStream(ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!)!!.use { i.copyTo(it) }
+    }
+
+    @Test fun g_emptyCloset() {
+        store.update { Closet() }
+        ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        seen("Your closet is ready"); shot("30-empty"); tap("Purchases"); seen("Nothing fetched yet")
+    }
 
     @Test fun d_backupRoundTrip() {
         val before = store.now; val z = File(ctx.cacheDir, "b.zip")

@@ -22,6 +22,14 @@ import java.io.File
 
 private fun Canvas.put(l: Layout, x: Float, y: Float) { save(); translate(x, y); l.draw(this); restore() }
 
+/** A paw print one unit across. The app, the labels and the cost record all draw this one. */
+fun pawPath() = android.graphics.Path().apply {
+    moveTo(.5f, .46f); cubicTo(.70f, .46f, .86f, .66f, .86f, .80f); cubicTo(.86f, .97f, .66f, .90f, .5f, .90f)
+    cubicTo(.34f, .90f, .14f, .97f, .14f, .80f); cubicTo(.14f, .66f, .30f, .46f, .5f, .46f); close()
+    for ((x, y) in listOf(.12f to .42f, .355f to .21f, .645f to .21f, .88f to .42f)) addOval(x - .105f, y - .15f, x + .105f, y + .15f, android.graphics.Path.Direction.CW)
+}
+private fun Canvas.paw(x: Float, y: Float, size: Float, color: Int) { save(); translate(x, y); scale(size, size); drawPath(pawPath(), Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }); restore() }
+
 /** Garment bag labels for a Phomemo M110-class printer (203 dpi = 8 dots per mm). */
 object Labels {
     enum class Size(val label: String, val w: Int, val h: Int) { SMALL("40 × 30 mm", 320, 240), LARGE("50 × 80 mm", 400, 640) }
@@ -99,6 +107,7 @@ object Labels {
             g.drawBitmap(q, pad.toFloat(), qy.toFloat(), null)
             val x = pad * 2f + q.width
             fit("Scan to see photos, pieces and cost", size.w - x.toInt() - pad, 130, 24f, 18f, false).let { g.put(it, x, qy.toFloat()) }
+            g.paw(size.w - pad - 62f, qy + 104f, 56f, Color.BLACK)
             g.drawText(c.code.removePrefix("CC-"), x, (size.h - pad).toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 22f; color = Color.BLACK; typeface = Typeface.MONOSPACE })
         }
         // Thermal printers only do black or white: decide here instead of letting the printer app blur it.
@@ -152,10 +161,12 @@ object Handoff {
     fun costCard(ctx: Context, title: String, lines: List<Pair<Kind, Long>>, from: String): File {
         val w = 1080; val row = 84f; val h = (430 + lines.size * row + 210).toInt().coerceAtLeast(1080)
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val g = Canvas(b); g.drawColor(Color.WHITE)
-        val ink = Color.parseColor("#14302B"); val font = androidx.core.content.res.ResourcesCompat.getFont(ctx, R.font.bricolage)
+        val g = Canvas(b); g.drawColor(Color.parseColor("#FFF6CC"))
+        g.drawRoundRect(36f, 36f, w - 36f, h - 36f, 40f, 40f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        val yellow = Color.parseColor("#FFE485"); g.paw(w - 200f, 62f, 110f, yellow); g.paw(w - 320f, 66f, 80f, yellow)
+        val ink = Color.parseColor("#2B1B10"); val font = androidx.core.content.res.ResourcesCompat.getFont(ctx, R.font.bricolage)
         fun paint(size: Float, bold: Boolean = false, col: Int = ink) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; color = col; typeface = Typeface.create(font, if (bold) Typeface.BOLD else Typeface.NORMAL) }
-        g.drawText("What went into this costume", 80f, 130f, paint(44f, col = Color.parseColor("#0E6B5C")))
+        g.drawText("What went into this costume", 80f, 130f, paint(44f, col = Color.parseColor("#7E4215")))
         val t = StaticLayout.Builder.obtain(title, 0, title.length, paint(68f, true), w - 160).setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END).setIncludePad(false).build()
         g.put(t, 80f, 165f)
         var y = 420f
@@ -164,7 +175,7 @@ object Handoff {
         g.drawRect(80f, y - 36, w - 80f, y - 30, Paint().apply { color = ink })
         y += 56
         g.drawText("Total paid", 80f, y, paint(64f, true)); g.drawText(Money.usd(lines.sumOf { it.second }), w - 80f, y, paint(64f, true).apply { textAlign = Paint.Align.RIGHT })
-        if (from.isNotBlank()) g.drawText(from, 80f, y + 76, paint(36f, col = Color.parseColor("#4F6B64")))
+        if (from.isNotBlank()) g.drawText(from, 80f, y + 76, paint(36f, col = Color.parseColor("#69543F")))
         val f = File(File(ctx.cacheDir, "cards").apply { mkdirs() }, "cost-record.jpg")
         f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         return f

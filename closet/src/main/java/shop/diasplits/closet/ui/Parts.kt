@@ -49,8 +49,8 @@ fun cost(c: Costs.Cost): String = Money.usd(c.cents) + if (c.missing) " +" else 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, bottom: @Composable () -> Unit = {}, body: @Composable ColumnScope.() -> Unit) {
-    Scaffold(
-        topBar = { TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, actions = actions,
+    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent), title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, actions = actions,
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }) },
         bottomBar = bottom,
     ) { pad ->
@@ -59,16 +59,20 @@ fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> 
     }
 }
 
+/** White boxes, so typing stays easy to read over the paw prints. */
+@Composable
+fun boxColors() = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
+
 @Composable
 fun Field(label: String, value: String, modifier: Modifier = Modifier, lines: Int = 1, number: Boolean = false, hint: String = "", onChange: (String) -> Unit) = OutlinedTextField(
     value, onChange, modifier.fillMaxWidth(), label = { Text(label) }, singleLine = lines == 1, minLines = lines,
     placeholder = if (hint.isBlank()) null else ({ Text(hint) }),
-    keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text, capitalization = if (number) KeyboardCapitalization.None else KeyboardCapitalization.Sentences),
+    colors = boxColors(), keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text, capitalization = if (number) KeyboardCapitalization.None else KeyboardCapitalization.Sentences),
 )
 
 @Composable
 fun <T> Chips(options: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    options.forEach { FilterChip(it == selected, { onPick(it) }, { Text(label(it)) }) }
+    options.forEach { FilterChip(it == selected, { onPick(it) }, { Text(label(it)) }, colors = FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)) }
 }
 
 @Composable

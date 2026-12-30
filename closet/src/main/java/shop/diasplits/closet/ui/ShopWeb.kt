@@ -60,8 +60,8 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
     var here by remember { mutableStateOf(start) }
     val job = rememberJob()
     BackHandler { val w = web; if (w != null && w.canGoBack()) w.goBack() else onClose() }
-    Scaffold(
-        topBar = { TopAppBar(title = { Column { Text(name.ifBlank { "Shop" }, maxLines = 1); Text(Uri.parse(here).host.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 1) } },
+    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent), title = { Column { Text(name.ifBlank { "Shop" }, maxLines = 1); Text(Uri.parse(here).host.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 1) } },
             navigationIcon = { IconButton(onClose) { Icon(Icons.Filled.Close, "Close shop") } }) },
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest) {

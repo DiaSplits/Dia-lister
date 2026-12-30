@@ -20,7 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shop.diasplits.closet.R
 
-val Brass = Color(0xFFC79A3B)
+/** The closet rail, in the rust of his eyebrows. */
+val Rail = Color(0xFFC9702B)
 
 @OptIn(ExperimentalTextApi::class)
 private fun face(res: Int, w: Int) = Font(res, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
@@ -37,22 +38,23 @@ private val Type = Typography(
     labelLarge = b.labelLarge.t(FontWeight.SemiBold).copy(fontSize = 15.sp), labelMedium = b.labelMedium.t(FontWeight.SemiBold), labelSmall = b.labelSmall.t(FontWeight.SemiBold),
 )
 
+// Pastel yellow and white, with a rottweiler's colours for the ink: near-black coat, rust markings, and his red heart.
 private val Day = lightColorScheme(
-    primary = Color(0xFF0E6B5C), onPrimary = Color.White, primaryContainer = Color(0xFFCDE8DF), onPrimaryContainer = Color(0xFF07382F),
-    secondary = Color(0xFFB5452C), onSecondary = Color.White, secondaryContainer = Color(0xFFB4DACC), onSecondaryContainer = Color(0xFF14302B),
-    tertiaryContainer = Color(0xFFFBE7C2), onTertiaryContainer = Color(0xFF553C06),
-    background = Color(0xFFE6EFEB), onBackground = Color(0xFF14302B), surface = Color(0xFFE6EFEB), onSurface = Color(0xFF14302B),
-    surfaceVariant = Color(0xFFD5E3DD), onSurfaceVariant = Color(0xFF45605A), outline = Color(0xFF7C958E), outlineVariant = Color(0xFFBCCFC8),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF7FAF9), surfaceContainer = Color(0xFFF1F6F4), surfaceContainerHigh = Color(0xFFF7FAF9), surfaceContainerHighest = Color.White,
+    primary = Color(0xFF7E4215), onPrimary = Color.White, primaryContainer = Color(0xFFFFE485), onPrimaryContainer = Color(0xFF2B1B10),
+    secondary = Color(0xFFB3263A), onSecondary = Color.White, secondaryContainer = Color(0xFFFFE07A), onSecondaryContainer = Color(0xFF2B1B10),
+    tertiaryContainer = Color(0xFFFFDCD9), onTertiaryContainer = Color(0xFF5C101C),
+    background = Color(0xFFFFF6CC), onBackground = Color(0xFF2B1B10), surface = Color(0xFFFFF6CC), onSurface = Color(0xFF2B1B10),
+    surfaceVariant = Color(0xFFFBEDB4), onSurfaceVariant = Color(0xFF69543F), outline = Color(0xFF9C825F), outlineVariant = Color(0xFFE9D594),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFFFDF4), surfaceContainer = Color(0xFFFFFBE8), surfaceContainerHigh = Color(0xFFFFFDF4), surfaceContainerHighest = Color.White,
     error = Color(0xFFA8261B),
 )
 private val Night = darkColorScheme(
-    primary = Color(0xFF7FD3BF), onPrimary = Color(0xFF00382E), primaryContainer = Color(0xFF14574B), onPrimaryContainer = Color(0xFFCDE8DF),
-    secondary = Color(0xFFFFB4A0), onSecondary = Color(0xFF5A1908), secondaryContainer = Color(0xFF264A42), onSecondaryContainer = Color(0xFFD9EBE4),
-    tertiaryContainer = Color(0xFF5B430E), onTertiaryContainer = Color(0xFFFBE7C2),
-    background = Color(0xFF0C1F1B), onBackground = Color(0xFFE0EDE8), surface = Color(0xFF0C1F1B), onSurface = Color(0xFFE0EDE8),
-    surfaceVariant = Color(0xFF26403A), onSurfaceVariant = Color(0xFFABC4BC), outline = Color(0xFF76918A), outlineVariant = Color(0xFF34504A),
-    surfaceContainerLowest = Color(0xFF14302B), surfaceContainerLow = Color(0xFF14302B), surfaceContainer = Color(0xFF112925), surfaceContainerHigh = Color(0xFF1A3934), surfaceContainerHighest = Color(0xFF1E403A),
+    primary = Color(0xFFFFDF7A), onPrimary = Color(0xFF33210F), primaryContainer = Color(0xFF5C4212), onPrimaryContainer = Color(0xFFFFF0BF),
+    secondary = Color(0xFFFFB0B4), onSecondary = Color(0xFF5C101C), secondaryContainer = Color(0xFF66491A), onSecondaryContainer = Color(0xFFFFF0BF),
+    tertiaryContainer = Color(0xFF6B2430), onTertiaryContainer = Color(0xFFFFDCD9),
+    background = Color(0xFF1C130C), onBackground = Color(0xFFF7ECD6), surface = Color(0xFF1C130C), onSurface = Color(0xFFF7ECD6),
+    surfaceVariant = Color(0xFF42321F), onSurfaceVariant = Color(0xFFD3BFA0), outline = Color(0xFF9C8562), outlineVariant = Color(0xFF55422B),
+    surfaceContainerLowest = Color(0xFF2B1F14), surfaceContainerLow = Color(0xFF2B1F14), surfaceContainer = Color(0xFF261B11), surfaceContainerHigh = Color(0xFF34271A), surfaceContainerHighest = Color(0xFF3B2D1E),
     error = Color(0xFFFFB4AB),
 )
 

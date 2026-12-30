@@ -13,7 +13,7 @@ import java.time.LocalDate
 
 @Composable
 private fun SecretField(label: String, value: String, onChange: (String) -> Unit) =
-    OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+    OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, colors = boxColors(), visualTransformation = PasswordVisualTransformation())
 
 @Composable
 fun SettingsScreen(store: Store, closet: Closet, onBack: () -> Unit) {

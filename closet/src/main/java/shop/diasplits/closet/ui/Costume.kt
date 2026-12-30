@@ -41,8 +41,8 @@ fun CostumeScreen(store: Store, closet: Closet, c: Costume, onBack: () -> Unit, 
         }
         listOf(c.character, c.series).filter { it.isNotBlank() }.joinToString(", ").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
 
-        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.primary).padding(16.dp)) {
-            val on = MaterialTheme.colorScheme.onPrimary
+        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.primaryContainer).pawCorner(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = .55f)).padding(16.dp)) {
+            val on = MaterialTheme.colorScheme.onPrimaryContainer
             Text(cost(total), style = MaterialTheme.typography.displaySmall, color = on)
             Text(if (total.missing) "so far, some pieces need an exchange rate" else "all in, with shipping and fees", style = MaterialTheme.typography.bodyMedium, color = on)
             if (kinds.size > 1) {

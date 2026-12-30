@@ -46,7 +46,10 @@ class MainActivity : ComponentActivity() {
             // The app stays open when the phone goes dark or light, so the status bar icons have to follow.
             val dark = androidx.compose.foundation.isSystemInDarkTheme()
             LaunchedEffect(dark) { enableEdgeToEdge() }
-            ClosetTheme { Surface { Root(store, incoming) } }
+            ClosetTheme {
+                val paws = if (dark) androidx.compose.ui.graphics.Color(0xFF2A1E13) else androidx.compose.ui.graphics.Color.White
+                Surface { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.pawTracks(paws)) { Root(store, incoming) } }
+            }
         }
     }
 

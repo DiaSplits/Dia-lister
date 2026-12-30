@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">Cesaille\'s Closet</string>
     <string name="share_label">Add to closet</string>
-    <color name="icon_bg">#0F3D36</color>
+    <color name="icon_bg">#FFE99A</color>
 </resources>
