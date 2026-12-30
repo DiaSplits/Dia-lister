@@ -1,0 +1,23 @@
+
+shop.diasplits.closet.PhoneTest:
+Error in h_sizeChartFromListing(shop.diasplits.closet.PhoneTest):
+java.lang.AssertionError: Expected "What it cost" in shop.diasplits.closet: [4:17 , , Seller, , Tracking number, , Notes, , Size chart, Size you bought, , Add picture, Get it from the listing, Measurements for your size, , Purchase, Save]
+	at org.junit.Assert.fail(Assert.java:89)
+	at shop.diasplits.closet.PhoneTest.seen(PhoneTest.kt:43)
+	at shop.diasplits.closet.PhoneTest.seen$default(PhoneTest.kt:39)
+	at shop.diasplits.closet.PhoneTest.h_sizeChartFromListing(PhoneTest.kt:154)
+........
+
+Time: 278.224
+There was 1 failure:
+1) h_sizeChartFromListing(shop.diasplits.closet.PhoneTest)
+java.lang.AssertionError: Expected "What it cost" in shop.diasplits.closet: [4:17 , , Seller, , Tracking number, , Notes, , Size chart, Size you bought, , Add picture, Get it from the listing, Measurements for your size, , Purchase, Save]
+	at org.junit.Assert.fail(Assert.java:89)
+	at shop.diasplits.closet.PhoneTest.seen(PhoneTest.kt:43)
+	at shop.diasplits.closet.PhoneTest.seen$default(PhoneTest.kt:39)
+	at shop.diasplits.closet.PhoneTest.h_sizeChartFromListing(PhoneTest.kt:154)
+
+FAILURES!!!
+Tests run: 9,  Failures: 1
+
+
