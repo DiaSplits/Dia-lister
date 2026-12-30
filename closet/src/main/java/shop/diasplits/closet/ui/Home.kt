@@ -109,10 +109,11 @@ private fun ClosetRail(store: Store, closet: Closet, push: (Screen) -> Unit) {
 @Composable
 private fun Bag(store: Store, c: Costume, total: Costs.Cost, pieces: Int, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.clickable(onClickLabel = "Open ${c.name}", onClick = onClick)) {
+        val hook = MaterialTheme.colorScheme.onSurfaceVariant
         Canvas(Modifier.fillMaxWidth().height(34.dp)) {
             val m = size.width / 2; val r = 7.dp.toPx(); val st = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(Color(0xFF4A2C17), 170f, 250f, false, Offset(m - r, 3.dp.toPx()), Size(r * 2, r * 2), style = st)
-            drawLine(Color(0xFF4A2C17), Offset(m, 3.dp.toPx() + r * 2), Offset(m, size.height), 3.dp.toPx())
+            drawArc(hook, 170f, 250f, false, Offset(m - r, 3.dp.toPx()), Size(r * 2, r * 2), style = st)
+            drawLine(hook, Offset(m, 3.dp.toPx() + r * 2), Offset(m, size.height), 3.dp.toPx())
         }
         Box(Modifier.fillMaxWidth().aspectRatio(0.72f).clip(BagShape).background(MaterialTheme.colorScheme.primaryContainer)) {
             if (c.photos.isNotEmpty()) AsyncImage(store.file(c.photos[0]), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
