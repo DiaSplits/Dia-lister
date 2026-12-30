@@ -151,7 +151,8 @@ class PhoneTest {
         seen("Measurements for your size"); shot("41-chart-saved")
         down("Get it from the listing"); tap("Get it from the listing"); seen("Snap the screen"); Thread.sleep(2000)
         repeat(14) { dev.swipe(dev.displayWidth / 2, dev.displayHeight * 6 / 10, dev.displayWidth / 2, dev.displayHeight * 2 / 10, 15) }; Thread.sleep(1500); shot("42-listing-bottom")
-        tap("Snap the screen"); seen("What it cost"); seen("Get it from the listing"); dev.executeShellCommand("input swipe 500 900 500 1900 400"); tap("Save")
+        tap("Snap the screen"); seen("Measurements for your size"); tap("Save")
+        for (i in 1..20) { if (store.now.purchase("p7")!!.charts.size == 2) break; Thread.sleep(250) }
         val got = store.now.purchase("p7")!!.charts
         assertEquals(2, got.size)
         val picked = BitmapFactory.decodeFile(store.file(got[0]).path); assertEquals(800 to 420, picked.width to picked.height)

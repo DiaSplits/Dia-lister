@@ -9,6 +9,10 @@ jobs:
   phone:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1]
     permissions:
       contents: write
     steps:
@@ -47,7 +51,7 @@ jobs:
             adb install -r app/build/outputs/apk/release/app-release.apk
             adb install -r closet/build/outputs/apk/debug/closet-debug.apk
             adb install -r closet/build/outputs/apk/androidTest/debug/closet-debug-androidTest.apk
-            adb shell am instrument -w shop.diasplits.closet.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
+            adb shell am instrument -w -e numShards 2 -e shardIndex ${{ matrix.part }} shop.diasplits.closet.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
             mkdir -p shots && (adb pull /data/local/tmp shots || true) && (adb pull /sdcard/Pictures shots || true)
             adb logcat -d -s AndroidRuntime:E > shots/crash.txt
             cat shots/crash.txt
@@ -63,6 +67,6 @@ jobs:
         run: |
           mkdir -p out && cp -r shots result.txt out/ || true
           cp closet/build/outputs/apk/release/*.apk out/CesaillesCloset.apk || true
-          cd out && git init -q && git checkout -q -b closet-test-output && git add -A
+          cd out && git init -q && git checkout -q -b closet-test-output-${{ matrix.part }} && git add -A
           git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Test output for $GITHUB_SHA"
-          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" closet-test-output
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" closet-test-output-${{ matrix.part }}
