@@ -55,6 +55,7 @@ jobs:
             mkdir -p shots && (adb pull /data/local/tmp shots || true) && (adb pull /sdcard/Pictures shots || true)
             adb logcat -d -s AndroidRuntime:E > shots/crash.txt
             cat shots/crash.txt
+            adb logcat -d -b crash -b main -b system | grep -E "libc|DEBUG|chromium|cr_|WebView|lowmem|lmkd|ActivityManager|am_kill|diasplits" | tail -n 1500 > shots/device.txt
             grep -q "^OK (" result.txt
             adb uninstall shop.diasplits.closet
             curl -fsSL -o old.apk https://github.com/DiaSplits/Dia-lister/releases/download/closet-v2/CesaillesCloset.apk
