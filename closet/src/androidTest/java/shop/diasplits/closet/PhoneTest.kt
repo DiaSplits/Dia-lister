@@ -31,7 +31,11 @@ class PhoneTest {
     private val store = Store.get(ctx)
 
     private fun shot(n: String) { dev.waitForIdle(); Thread.sleep(900); dev.executeShellCommand("screencap -p /data/local/tmp/shot-$n.png") }
-    private fun tap(t: String) = (dev.wait(Until.findObject(By.text(t)), 8000) ?: throw AssertionError("No \"$t\" on screen")).click()
+    private fun tap(t: String) {
+        dev.waitForIdle(); Thread.sleep(400)
+        repeat(3) { try { dev.wait(Until.findObject(By.text(t)), 5000)?.let { it.click(); return } } catch (e: StaleObjectException) { Thread.sleep(500) } }
+        seen(t, 1000)
+    }
     private fun seen(t: String, ms: Long = 15000) {
         if (dev.wait(Until.hasObject(By.textContains(t)), ms)) return
         shot("fail-" + t.filter { it.isLetter() }.take(12))

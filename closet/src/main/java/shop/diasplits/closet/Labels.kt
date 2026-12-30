@@ -75,7 +75,7 @@ object Labels {
             val left = size.w - 3 * pad - q.width
             val y = size.h - pad - q.height
             var at = y.toFloat()
-            for ((i, t) in (listOf(sub) + facts).filter { it.isNotBlank() }.withIndex()) {
+            for ((i, t) in (listOf(sub.replace(" · ", "\n")) + facts).filter { it.isNotBlank() }.withIndex()) {
                 val room = size.h - pad - 22 - at.toInt()
                 if (room < 20) break
                 val l = fit(t, left, minOf(room, if (i == 0) 62 else 44), 24f, 16f, i == 0)

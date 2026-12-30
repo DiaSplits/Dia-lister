@@ -10,7 +10,7 @@ enum class Kind(val label: String) {
 }
 
 enum class How(val label: String) {
-    BOUGHT("Bought new"), AGENT("Shopping agent"), USED("Bought secondhand"), COMMISSION("Commissioned"), MADE("Made it"), GIFT("Gift"),
+    BOUGHT("Bought new"), AGENT("Through an agent"), USED("Bought secondhand"), COMMISSION("Commissioned"), MADE("Made it"), GIFT("Gift"),
 }
 
 enum class Stage(val label: String) { TO_BUY("To buy"), ORDERED("Ordered"), SHIPPED("Shipped"), ARRIVED("Arrived"), REFUNDED("Refunded") }

@@ -42,7 +42,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         val store = Store.get(this)
         Thread { runCatching { store.sweep() } }.start()
-        setContent { ClosetTheme { Surface { Root(store, incoming) } } }
+        setContent {
+            // The app stays open when the phone goes dark or light, so the status bar icons have to follow.
+            val dark = androidx.compose.foundation.isSystemInDarkTheme()
+            LaunchedEffect(dark) { enableEdgeToEdge() }
+            ClosetTheme { Surface { Root(store, incoming) } }
+        }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }

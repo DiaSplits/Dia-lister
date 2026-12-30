@@ -39,7 +39,7 @@ private val Type = Typography(
 
 private val Day = lightColorScheme(
     primary = Color(0xFF0E6B5C), onPrimary = Color.White, primaryContainer = Color(0xFFCDE8DF), onPrimaryContainer = Color(0xFF07382F),
-    secondary = Color(0xFFB5452C), onSecondary = Color.White, secondaryContainer = Color(0xFFD9EBE4), onSecondaryContainer = Color(0xFF14302B),
+    secondary = Color(0xFFB5452C), onSecondary = Color.White, secondaryContainer = Color(0xFFB4DACC), onSecondaryContainer = Color(0xFF14302B),
     tertiaryContainer = Color(0xFFFBE7C2), onTertiaryContainer = Color(0xFF553C06),
     background = Color(0xFFE6EFEB), onBackground = Color(0xFF14302B), surface = Color(0xFFE6EFEB), onSurface = Color(0xFF14302B),
     surfaceVariant = Color(0xFFD5E3DD), onSurfaceVariant = Color(0xFF45605A), outline = Color(0xFF7C958E), outlineVariant = Color(0xFFBCCFC8),
