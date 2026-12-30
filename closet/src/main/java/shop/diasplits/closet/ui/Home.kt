@@ -62,8 +62,8 @@ fun Home(store: Store, closet: Closet, tab: Int, onTab: (Int) -> Unit, push: (Sc
             }
         },
         floatingActionButton = {
-            if (tab == 0) ExtendedFloatingActionButton(onClick = { push(Screen.CostumeEdit(java.util.UUID.randomUUID().toString())) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add costume") })
-            if (tab == 1) ExtendedFloatingActionButton(onClick = { Purchase(date = System.currentTimeMillis()).let { push(Screen.PurchaseEdit(it.id, it)) } }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add purchase") })
+            if (tab == 0) ExtendedFloatingActionButton(onClick = { push(Screen.CostumeEdit(java.util.UUID.randomUUID().toString())) }, icon = { Icon(Icons.Filled.Add, "Add costume") }, text = { Text("Add costume") })
+            if (tab == 1) ExtendedFloatingActionButton(onClick = { Purchase(date = System.currentTimeMillis()).let { push(Screen.PurchaseEdit(it.id, it)) } }, icon = { Icon(Icons.Filled.Add, "Add purchase") }, text = { Text("Add purchase") })
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {

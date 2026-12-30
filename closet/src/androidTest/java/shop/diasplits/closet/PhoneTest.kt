@@ -88,21 +88,22 @@ class PhoneTest {
         dev.pressBack(); tap("Princess Serenity gown"); down("Bag label"); tap("Bag label"); seen("Print with Phomemo"); shot("06-label-small")
         tap("50 × 80 mm"); shot("07-label-large"); dev.pressBack()
         down("Sell it"); tap("Sell it"); seen("What's in the sale"); shot("08-sell")
-        dev.findObject(By.clazz("android.widget.EditText")).text = "180"; seen("After Mercari"); dev.pressBack(); if (!dev.hasObject(By.textContains("Asking price"))) tap("Sell it")
+        dev.findObject(By.clazz("android.widget.EditText")).text = "180"; seen("After Mercari")
         down("Send to DiaLister"); shot("09-sell-bottom")
         tap("Send to DiaLister")
         assertTrue("DiaLister didn't open", dev.wait(Until.hasObject(By.pkg("shop.diasplits.lister")), 20000))
         dev.wait(Until.findObject(By.res("com.android.permissioncontroller:id/permission_deny_button")), 4000)?.click()
         seen("Princess Serenity Sailor Moon", 30000); shot("10-dialister")
         assertEquals(Status.SELLING, store.now.costume(moon.id)!!.status)
-        down("What I paid to put it together"); shot("11-dialister-more")
+        down("What I paid $"); seen("201.98"); seen("180.00"); shot("11-dialister-price")
+        assertEquals(18000L, store.now.costume(moon.id)!!.askPrice)
         repeat(3) { dev.swipe(dev.displayWidth / 2, dev.displayHeight * 3 / 4, dev.displayWidth / 2, dev.displayHeight / 3, 30); shot("12-dialister-$it") }
     }
 
     @Test fun b_darkAndForms() {
         dev.executeShellCommand("cmd uimode night yes"); open(); shot("20-dark"); dev.executeShellCommand("cmd uimode night no"); Thread.sleep(1000)
         tap("Purchases"); tap("Red ribbon choker"); seen("What it cost"); shot("21-purchase"); dev.pressBack(); seen("Put on costume")
-        tap("Closet"); tap("Add costume"); seen("New costume"); shot("22-new-costume"); dev.pressBack(); seen("Princess Serenity gown")
+        tap("Closet"); (dev.wait(Until.findObject(By.desc("Add costume")), 8000) ?: throw AssertionError("No add button")).click(); seen("New costume"); shot("22-new-costume"); dev.pressBack(); seen("Princess Serenity gown")
     }
 
     @Test fun c_labelsScan() {
