@@ -85,6 +85,7 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
     var loading by remember { mutableStateOf(true) }
     var here by remember { mutableStateOf(start) }
     val job = rememberJob()
+    var round by remember { mutableStateOf(0) }
     var pictures by remember { mutableStateOf<List<String>?>(null) }
     fun keepChart(make: () -> String?) = job.run("Saving the size chart…") { val f = make() ?: throw AppError("That picture couldn't be saved. Try Snap the screen instead."); withContext(Dispatchers.Main) { pictures = null; onChart?.invoke(f) }; null }
     BackHandler { val w = web; if (w != null && w.canGoBack()) w.goBack() else onClose() }
@@ -128,7 +129,7 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+            key(round) { AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
                 WebView(c).apply {
                     settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.userAgentString = Http.AGENT
                     settings.loadWithOverviewMode = true; settings.useWideViewPort = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
@@ -138,11 +139,13 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
                         // Shops try to jump to their own app (aliexpress://…): stay here instead.
                         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = r.url.scheme !in listOf("http", "https")
                         override fun onPageStarted(v: WebView, u: String, i: android.graphics.Bitmap?) { loading = true; here = u }
+                        // Android can stop a page to free memory. Unhandled, that closes the whole app.
+                        override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { web = null; pictures = null; round++; job.note = "The page stopped, so it was opened again."; return true }
                         override fun onPageFinished(v: WebView, u: String) { loading = false; here = u }
                     }
-                    loadUrl(start); web = this
+                    loadUrl(if (round == 0) start else here); web = this
                 }
-            }, onRelease = { it.destroy() })
+            }, onRelease = { w -> w.stopLoading(); android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ w.destroy() }, 500) }) }
         }
     }
     pictures?.let { l -> ModalBottomSheet({ pictures = null }) {
