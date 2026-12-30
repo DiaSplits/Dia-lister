@@ -205,6 +205,18 @@ class PhoneTest {
         } finally { Gemini.base = "https://generativelanguage.googleapis.com"; store.setSecret(Keys.GEMINI, ""); server.close() }
     }
 
+    /** The shop page's own process dies: the app has to stay open. */
+    @Test fun k_shopPageDies() {
+        fun find(v: android.view.View): WebView? = v as? WebView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        open(); tap("Shops"); tap("Etsy"); seen("Read orders"); Thread.sleep(2000)
+        ins.runOnMainSync {
+            val a = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).first()
+            find(a.window.decorView)!!.loadUrl("chrome://crash")
+        }
+        seen("opened again", 20000); shot("70-page-reopened")
+        dev.findObject(By.desc("Close shop")).click(); seen("Order pages")
+    }
+
     @Test fun g_emptyCloset() {
         store.update { Closet() }
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))

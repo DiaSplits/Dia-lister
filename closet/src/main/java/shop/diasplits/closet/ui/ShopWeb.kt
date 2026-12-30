@@ -143,7 +143,8 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
                         override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { web = null; pictures = null; round++; job.note = "The page stopped, so it was opened again."; return true }
                         override fun onPageFinished(v: WebView, u: String) { loading = false; here = u }
                     }
-                    loadUrl(if (round == 0) start else here); web = this
+                    loadUrl(when { round == 0 -> start; round <= 2 -> here; else -> "about:blank" }) // a page that keeps dying isn't tried forever
+                    web = this
                 }
             }, onRelease = { w -> w.stopLoading(); android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ w.destroy() }, 500) }) }
         }
