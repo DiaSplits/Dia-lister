@@ -8,6 +8,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,11 +19,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import shop.diasplits.closet.R
+import shop.diasplits.closet.Store
 import shop.diasplits.closet.pawPath
 
 private val PAW = pawPath().asComposePath()
@@ -46,10 +52,12 @@ fun Modifier.pawTracks(color: Color) = drawBehind {
     }
 }
 
-/** The rottweiler puppy, on a sunny circle so his dark coat shows up at night too. */
+/** The mascot on a sunny circle: the person's own pictures (the first one big, the last one small), or the puppy that comes with the app. */
 @Composable
 fun Puppy(size: Dp, modifier: Modifier = Modifier) = Box(modifier.size(size).clip(CircleShape).background(Color(0xFFFFE99A)), contentAlignment = Alignment.Center) {
-    Image(painterResource(R.drawable.puppy), null, Modifier.fillMaxSize(0.8f))
+    val own by Store.get(LocalContext.current).mascots.collectAsState()
+    if (own.isEmpty()) Image(painterResource(R.drawable.puppy), null, Modifier.fillMaxSize(0.8f))
+    else AsyncImage(if (size >= 100.dp) own.first() else own.last(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 }
 
 /** For lists with nothing in them. */

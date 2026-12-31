@@ -150,6 +150,7 @@ object Importer {
         s.update { c -> CostumeList.load(c, entries).also { res = it }.closet }
         val r = res!!
         ActivityLog.add("Loaded a list: ${r.costumes} new costumes, ${r.pieces} new pieces, ${r.known} already here, ${r.photos.size} pictures to fetch, ${r.mine.values.sumOf { it.size }} of your own photos")
+        CostumeList.mascots(text).mapNotNull { l -> runCatching { android.util.Base64.decode(l.substringAfter(','), android.util.Base64.DEFAULT) }.getOrNull() }.let { if (it.isNotEmpty()) s.setMascots(it) }
         val done = java.util.concurrent.atomic.AtomicInteger(); val got = java.util.concurrent.atomic.AtomicInteger()
         val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
         say("Getting pictures…")

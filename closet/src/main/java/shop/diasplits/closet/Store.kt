@@ -55,6 +55,19 @@ class Store private constructor(val ctx: Context) {
         media.listFiles()?.filter { it.name !in used && it.lastModified() < old }?.forEach { it.delete() }
     }
 
+    private val mascotDir = File(ctx.filesDir, "mascots").apply { mkdirs() }
+    private val _mascots = MutableStateFlow(mascotDir.listFiles().orEmpty().sortedBy { it.name })
+    /** The person's own mascot pictures, big one first. Empty: the puppy that comes with the app. They stay on this phone. */
+    val mascots: StateFlow<List<File>> = _mascots
+
+    @Synchronized
+    fun setMascots(pictures: List<ByteArray>) {
+        val at = System.currentTimeMillis() // new names, so no old picture is shown from memory
+        val made = pictures.mapIndexed { i, b -> File(mascotDir, "$at-$i").apply { writeBytes(b) } }
+        _mascots.value = made
+        mascotDir.listFiles()?.filter { it !in made }?.forEach { it.delete() }
+    }
+
     fun str(k: String, d: String = "") = settings.getString(k, d) ?: d
     fun setStr(k: String, v: String) = settings.edit().putString(k, v).apply()
     fun secret(k: String) = secrets.getString(k, "") ?: ""

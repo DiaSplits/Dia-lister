@@ -308,14 +308,16 @@ class PhoneTest {
         }.build()
         fun piece(id: String, name: String, img: String) = """{"id":"$id","name":"$name","kind":"OUTFIT","stage":"ARRIVED","store":"AliExpress","currency":"USD","price":5236,"look":"COSPLAY","images":["$img"]}"""
         val text = """{"costumes":[{"id":"d0000000-0000-4000-8000-00000000000a","name":"Miyuki Takara","character":"Miyuki Takara","series":"Lucky Star","status":"READY","pieces":[${piece("q1", "Lucky Star uniform", "$at/a.jpg_220x220.jpg")},${piece("q2", "Pink wavy wig", "$at/b.jpg_220x220.jpg")},${piece("q3", "Glasses", "$at/gone.jpg")},${piece("q5", "Shoes", "page:$at/products/glasses")},${piece("q4", "Socks", "data:image/png;base64," + android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP))}],"mine":["$at/a.jpg?1","data:image/png;base64,${android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)}"]}]}"""
-        val said = Importer.list(store, text)
+        val said = Importer.list(store, text.dropLast(1) + ""","mascots":["data:image/png;base64,${android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)}"]}""")
+        assertEquals(1, store.mascots.value.size)
         assertTrue(said, said.startsWith("Added 1 costume and 5 pieces, with 4 pictures.") && said.contains("1 picture didn't load") && said.contains("Added 2 of your own photos."))
         assertEquals(2, store.now.costume("d0000000-0000-4000-8000-00000000000a")!!.photos.also { l -> assertTrue(l.all { store.file(it).length() > 0 }) }.size)
         for (q in listOf("q1", "q2", "q4", "q5")) assertEquals(q, 1, store.now.purchase(q)!!.photos.size)
         assertTrue("$asked", asked.containsAll(listOf("/a.jpg", "/b.jpg", "/b.jpg_220x220.jpg"))); assertFalse(asked.contains("/a.jpg_220x220.jpg"))
         val before = store.now; assertTrue(Importer.list(store, text).startsWith("Added 0 costumes and 0 pieces, with 0 pictures. 5 already here.")); assertEquals(before, store.now); Http.client = real
         open(); down("Miyuki"); shot("36-list-loaded"); tap("Miyuki Takara"); seen("Lucky Star"); down("Pink wavy wig"); shot("37-list-costume")
-        open(); dev.wait(Until.findObject(By.desc("Settings")), 5000).click(); down("Load a costume list"); shot("38-list-settings")
+        open(); dev.wait(Until.findObject(By.desc("Settings")), 5000).click(); down("Load a costume list"); down("Pick mascot pictures"); shot("38-list-settings")
+        down("Use the puppy"); tap("Use the puppy"); assertTrue(dev.wait(Until.gone(By.text("Use the puppy")), 5000)); assertTrue(store.mascots.value.isEmpty())
     }
 
     @Test fun g_emptyCloset() {

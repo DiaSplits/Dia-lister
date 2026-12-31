@@ -5,7 +5,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import shop.diasplits.closet.*
@@ -29,6 +32,8 @@ fun SettingsScreen(store: Store, closet: Closet, onLog: () -> Unit, onBack: () -
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u -> if (u != null) job.run("Backing up…") { Backup.write(store, u) } }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restore = it }
     val list = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) Scan.run("Loading the list…") { say -> Importer.list(store, String(Media.read(store.ctx, u)), say) } }
+    val own by store.mascots.collectAsState()
+    val mascot = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(2)) { us -> if (us.isNotEmpty()) job.run("Changing the mascot…") { store.setMascots(us.map { Media.read(store.ctx, it) }); null } }
     Page("Settings", onBack) {
         JobLine(job)
         Heading("Backup")
@@ -41,6 +46,14 @@ fun SettingsScreen(store: Store, closet: Closet, onLog: () -> Unit, onBack: () -
         Hint("Adds a list of costumes sorted for you, with each piece's price and shop picture. Nothing already in your closet is replaced or added twice.")
         JobLine(Scan)
         OutlinedButton({ list.launch(arrayOf("*/*")) }, enabled = Scan.busy == null) { Text("Load a costume list") }
+
+        Heading("Mascot")
+        Hint("Pick one or two pictures. The first is the big one on empty pages, the second sits at the top. They stay on this phone.")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Puppy(100.dp); if (own.size > 1) Puppy(56.dp)
+        }
+        OutlinedButton({ mascot.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = job.busy == null) { Text("Pick mascot pictures") }
+        if (own.isNotEmpty()) TextButton({ store.setMascots(emptyList()) }) { Text("Use the puppy") }
 
         Heading("Reading orders")
         Hint("Google's Gemini reads order pages, emails and receipts, so their text is sent to Google when you tap Read. AliExpress order emails are read on this phone instead: only the item names and pictures go to Gemini, to spot cosplays. Use the key from DiaLister, or get one from Google AI Studio.")

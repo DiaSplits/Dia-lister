@@ -21,6 +21,9 @@ object CostumeList {
         return l
     }
 
+    /** Mascot pictures that came with the list, as data links. */
+    fun mascots(text: String): List<String> = runCatching { JSONObject(text).optJSONArray("mascots").strings() }.getOrDefault(emptyList()).filter { it.startsWith("data:image/") }.take(2)
+
     private fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 1 }.toSet()
     /** One says the same as the other, or less: "Mikuru" and "Mikuru Asahina". */
     private fun fits(a: String, b: String): Boolean { val x = words(a); val y = words(b); return x.isNotEmpty() && y.isNotEmpty() && (x.containsAll(y) || y.containsAll(x)) }
