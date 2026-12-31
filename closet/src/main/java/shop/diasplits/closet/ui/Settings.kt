@@ -53,7 +53,7 @@ fun SettingsScreen(store: Store, closet: Closet, onLog: () -> Unit, onBack: () -
             Puppy(100.dp); if (own.size > 1) Puppy(56.dp)
         }
         OutlinedButton({ mascot.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = job.busy == null) { Text("Pick mascot pictures") }
-        if (own.isNotEmpty()) TextButton({ store.setMascots(emptyList()) }) { Text("Use the puppy") }
+        if (own.isNotEmpty()) TextButton({ store.setMascots(emptyList()) }) { Text("Use Cesaille") }
 
         Heading("Reading orders")
         Hint("Google's Gemini reads order pages, emails and receipts, so their text is sent to Google when you tap Read. AliExpress order emails are read on this phone instead: only the item names and pictures go to Gemini, to spot cosplays. Use the key from DiaLister, or get one from Google AI Studio.")

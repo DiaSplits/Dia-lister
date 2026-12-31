@@ -52,11 +52,11 @@ fun Modifier.pawTracks(color: Color) = drawBehind {
     }
 }
 
-/** The mascot on a sunny circle: the person's own pictures (the first one big, the last one small), or the puppy that comes with the app. */
+/** The mascot on a sunny circle: the person's own pictures (the first one big, the last one small), or Cesaille, who comes with the app. */
 @Composable
 fun Puppy(size: Dp, modifier: Modifier = Modifier) = Box(modifier.size(size).clip(CircleShape).background(Color(0xFFFFE99A)), contentAlignment = Alignment.Center) {
     val own by Store.get(LocalContext.current).mascots.collectAsState()
-    if (own.isEmpty()) Image(painterResource(R.drawable.puppy), null, Modifier.fillMaxSize(0.84f).align(Alignment.BottomCenter))
+    if (own.isEmpty()) Image(painterResource(R.drawable.cesaille), null, Modifier.fillMaxSize())
     else AsyncImage(if (size >= 100.dp) own.first() else own.last(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 }
 

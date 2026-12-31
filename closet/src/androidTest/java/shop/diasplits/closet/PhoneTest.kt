@@ -317,7 +317,7 @@ class PhoneTest {
         val before = store.now; assertTrue(Importer.list(store, text).startsWith("Added 0 costumes and 0 pieces, with 0 pictures. 5 already here.")); assertEquals(before, store.now); Http.client = real
         open(); down("Miyuki"); shot("36-list-loaded"); tap("Miyuki Takara"); seen("Lucky Star"); down("Pink wavy wig"); shot("37-list-costume")
         open(); dev.wait(Until.findObject(By.desc("Settings")), 5000).click(); down("Load a costume list"); down("Pick mascot pictures"); shot("38-list-settings")
-        down("Use the puppy"); tap("Use the puppy"); assertTrue(dev.wait(Until.gone(By.text("Use the puppy")), 5000)); assertTrue(store.mascots.value.isEmpty())
+        down("Use Cesaille"); tap("Use Cesaille"); assertTrue(dev.wait(Until.gone(By.text("Use Cesaille")), 5000)); assertTrue(store.mascots.value.isEmpty())
     }
 
     @Test fun g_emptyCloset() {

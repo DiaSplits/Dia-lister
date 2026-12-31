@@ -57,7 +57,7 @@ class Store private constructor(val ctx: Context) {
 
     private val mascotDir = File(ctx.filesDir, "mascots").apply { mkdirs() }
     private val _mascots = MutableStateFlow(mascotDir.listFiles().orEmpty().sortedBy { it.name })
-    /** The person's own mascot pictures, big one first. Empty: the puppy that comes with the app. They stay on this phone. */
+    /** The person's own mascot pictures, big one first. Empty: Cesaille, who comes with the app. They stay on this phone. */
     val mascots: StateFlow<List<File>> = _mascots
 
     @Synchronized
