@@ -112,6 +112,9 @@ data class Costume(
     /** The code printed on the garment bag label. */
     val code: String get() = "CC-" + id.take(8).uppercase()
 
+    /** Every typed word shows up somewhere: "lucy cyber" finds Lucy from Cyberpunk. */
+    fun matches(q: String): Boolean = "$name $character $series $location $code".lowercase().let { t -> q.lowercase().split(" ").all { it in t } }
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("character", character).put("series", series).put("status", status.name).put("size", size)
         .put("condition", condition).put("location", location).put("worn", worn).put("notes", notes).put("photos", JSONArray(photos))

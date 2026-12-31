@@ -19,8 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -168,21 +170,29 @@ fun PhotoStrip(store: Store, photos: List<String>, chart: Boolean = false, onCha
 
 /** Pick a costume, or "not sorted yet". */
 @Composable
-fun CostumePicker(closet: Closet, title: String, none: String?, onClose: () -> Unit, onPick: (String) -> Unit) = AlertDialog(
-    onDismissRequest = onClose, title = { Text(title) }, confirmButton = { TextButton(onClick = onClose) { Text("Cancel") } },
-    text = {
-        LazyColumn {
-            if (none != null) item { TextButton(onClick = { onPick("") }) { Text(none) } }
-            if (closet.costumes.isEmpty()) item { Hint("No costumes yet. Add one in the Closet tab first.") }
-            items(closet.costumes, key = { it.id }) { c ->
-                Column(Modifier.fillMaxWidth().clickable { onPick(c.id) }.padding(vertical = 12.dp)) {
-                    Text(c.name.ifBlank { "Untitled" }, style = MaterialTheme.typography.titleMedium)
-                    listOf(c.character, c.series).filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotBlank() }?.let { Hint(it) }
+fun CostumePicker(closet: Closet, title: String, none: String?, onClose: () -> Unit, onPick: (String) -> Unit) {
+    var q by rememberSaveable { mutableStateOf("") }
+    val shown = remember(closet, q) { closet.costumes.filter { it.matches(q) }.sortedBy { it.name.lowercase() } }
+    AlertDialog(
+        onDismissRequest = onClose, title = { Text(title) }, confirmButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+        text = {
+            Column {
+                if (closet.costumes.isNotEmpty()) OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = boxColors(), placeholder = { Text("Character or series") }, singleLine = true, leadingIcon = { Icon(Icons.Filled.Search, null) })
+                LazyColumn(Modifier.weight(1f, fill = false)) {
+                    if (none != null && q.isBlank()) item { TextButton(onClick = { onPick("") }) { Text(none) } }
+                    if (closet.costumes.isEmpty()) item { Hint("No costumes yet. Add one in the Closet tab first.") }
+                    else if (shown.isEmpty()) item { Hint("No costume matches that.", Modifier.padding(vertical = 12.dp)) }
+                    items(shown, key = { it.id }) { c ->
+                        Column(Modifier.fillMaxWidth().clickable { onPick(c.id) }.padding(vertical = 12.dp)) {
+                            Text(c.name.ifBlank { "Untitled" }, style = MaterialTheme.typography.titleMedium)
+                            listOf(c.character, c.series).filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotBlank() }?.let { Hint(it) }
+                        }
+                    }
                 }
             }
-        }
-    },
-)
+        },
+    )
+}
 
 /** One purchase in a list: picture, name, where and when, and what it cost with its share of shipping. */
 @Composable

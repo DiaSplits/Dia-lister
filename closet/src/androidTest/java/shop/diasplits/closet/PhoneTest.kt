@@ -106,6 +106,16 @@ class PhoneTest {
         tap("Closet"); (dev.wait(Until.findObject(By.desc("Add costume")), 8000) ?: throw AssertionError("No add button")).click(); seen("New costume"); shot("22-new-costume"); dev.pressBack(); seen("Princess Serenity gown")
     }
 
+    @Test fun q_findsACostumeByTyping() {
+        store.update { c -> c.copy(costumes = c.costumes + (1..60).map { Costume(id = "d%07d-0000-4000-8000-000000000004".format(it), name = "Outfit $it", character = "Someone $it", series = "Series $it") }) }
+        open(); tap("Purchases"); tap("Put on costume"); seen("Which costume is this for?"); shot("23-picker")
+        val box = dev.wait(Until.findObject(By.clazz("android.widget.EditText")), 8000) ?: throw AssertionError("No search box")
+        box.click(); dev.waitForIdle(); box.text = "miku quint"; seen("Nakano Miku school uniform")
+        assertTrue("Others should be hidden", dev.wait(Until.gone(By.textContains("Outfit 1")), 5000)); shot("24-picker-typed")
+        tap("Nakano Miku school uniform"); Thread.sleep(800)
+        assertEquals("c0000000-0000-4000-8000-000000000003", store.now.purchases.first { it.id == "p7" }.costumeId)
+    }
+
     @Test fun c_labelsScan() {
         val names = listOf(moon, moon.copy(name = "月野うさぎ セーラームーン 変身コスチューム 豪華版セット", character = "セーラームーン"), moon.copy(name = "A very long costume name that keeps going well past what fits on one small label at all", series = "Some extremely long series title: the second season", location = "Bedroom closet, top rail, bag 12"), moon.copy(name = "X", character = "", series = "", size = "", location = ""))
         for ((n, c) in names.withIndex()) for (s in Labels.Size.values()) {

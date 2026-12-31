@@ -193,6 +193,12 @@ class LogicTest {
         assertTrue(runCatching { CostumeList.parse("{}") }.exceptionOrNull() is AppError); assertTrue(runCatching { CostumeList.parse("nope") }.exceptionOrNull() is AppError)
     }
 
+    @Test fun findsCostumesByTyping() {
+        val lucy = Costume(name = "Lucy (bunny)", character = "Lucy", series = "Cyberpunk: Edgerunners", location = "Bag 4")
+        for (q in listOf("", "lucy", "LUCY cyber", "bunny ", "bag 4")) assertTrue(q, lucy.matches(q))
+        assertFalse(lucy.matches("lucy zenless"))
+    }
+
     @Test fun fullSizePictures() {
         assertEquals("https://u.com/cdn/a.jpg?v=1&w=2", CostumeList.pagePicture("""<head><meta property="og:title" content="x"><meta property="og:image" content="http://u.com/cdn/a.jpg?v=1&amp;w=2"><meta property="og:image:secure_url" content="https://b"></head>"""))
         assertEquals("https://u.com/b.png", CostumeList.pagePicture("<meta content='//u.com/b.png' property='og:image'/>")); assertNull(CostumeList.pagePicture("<p>none</p>"))

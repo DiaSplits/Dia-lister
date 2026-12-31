@@ -84,8 +84,7 @@ private fun ClosetRail(store: Store, closet: Closet, push: (Screen) -> Unit) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PuppySays("Your closet is ready", "Add a costume, then sort your purchases onto it. The Shops tab can bring in orders you've already made.") }
         return
     }
-    val words = q.lowercase().split(" ").filter { it.isNotBlank() }
-    val shown = closet.costumes.filter { c -> (filter == null || c.status == filter) && "${c.name} ${c.character} ${c.series} ${c.location} ${c.code}".lowercase().let { t -> words.all { it in t } } }
+    val shown = closet.costumes.filter { c -> (filter == null || c.status == filter) && c.matches(q) }
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), state = rememberLazyListState()) {
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
