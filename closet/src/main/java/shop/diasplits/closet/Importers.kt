@@ -161,6 +161,12 @@ object Importer {
                 say("Getting pictures… ${done.incrementAndGet()} of ${r.photos.size}")
             } }.forEach { it.get() }
         } finally { pool.shutdownNow() }
+        var charts = 0
+        r.charts.forEach { (id, links) ->
+            val files = links.mapNotNull { picture(s, it) }
+            if (files.isNotEmpty()) { charts++; s.update { c -> c.purchase(id)?.let { c.put(it.copy(charts = it.charts + files)) } ?: c } }
+            say("Getting size charts…")
+        }
         // One after the other, so a costume's photos keep the order of the list.
         var own = 0
         r.mine.forEach { (id, links) -> links.forEach { link ->
@@ -170,10 +176,12 @@ object Importer {
             }
         } }
         Rates.fill(s)
-        val all = r.photos.size + r.mine.values.sumOf { it.size }; val missed = all - got.get() - own
+        val all = r.photos.size + r.charts.size + r.mine.values.sumOf { it.size }; val missed = all - got.get() - own - charts
         if (missed > 0) ActivityLog.problem("$missed of $all pictures from the list couldn't be fetched")
         return listOfNotNull("Added ${r.costumes} costume${if (r.costumes == 1) "" else "s"} and ${r.pieces} piece${if (r.pieces == 1) "" else "s"}, with ${got.get()} picture${if (got.get() == 1) "" else "s"}.",
             if (own > 0) "Added $own of your own photo${if (own == 1) "" else "s"}." else null,
+            if (charts > 0) "Added $charts size chart${if (charts == 1) "" else "s"}." else null,
+            if (r.measured > 0) "Filled in measurements for ${r.measured} piece${if (r.measured == 1) "" else "s"}." else null,
             if (r.known > 0) "${r.known} already here." else null,
             if (missed > 0) "$missed picture${if (missed == 1) "" else "s"} didn't load. Load the list again to try those once more." else null).joinToString(" ")
     }

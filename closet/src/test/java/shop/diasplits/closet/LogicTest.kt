@@ -208,6 +208,16 @@ class LogicTest {
         assertFalse(lucy.matches("lucy zenless"))
     }
 
+    @Test fun listBringsSizes() {
+        fun p(id: String, x: String) = """{"id":"$id","name":"Dress $id","orderNo":"$id","price":100,"size":"XL","measures":"Bust: 99-102 cm","chartImages":["https://i/c.jpg"]$x}"""
+        val list = CostumeList.parse("""{"costumes":[{"id":"C","name":"A","character":"A","pieces":[${p("1", "")},${p("2", "")},${p("3", "")},${p("4", "")}]}]}""")
+        val mine = Closet(listOf(Costume("C", "A", "A")), listOf(Purchase("1", "C", "Dress"), Purchase("2", "C", "Dress", size = "M"), Purchase("3", "C", "Dress", size = "xl", measures = "Mine", charts = listOf("c.jpg"))))
+        val r = CostumeList.load(mine, list); fun of(id: String) = r.closet.purchase(id)!!.let { it.size to it.measures }
+        assertEquals("XL" to "Bust: 99-102 cm", of("1")); assertEquals("M" to "", of("2")); assertEquals("xl" to "Mine", of("3")); assertEquals("XL" to "Bust: 99-102 cm", of("4"))
+        assertEquals(setOf("1", "2", "4"), r.charts.keys); assertEquals(1, r.measured)
+        assertEquals("Mozilla/5.0 (Linux; Android 16; X) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36", browserName("Mozilla/5.0 (Linux; Android 16; X; wv) AppleWebKit/537.36 Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36"))
+    }
+
     @Test fun fullSizePictures() {
         assertEquals("https://u.com/cdn/a.jpg?v=1&w=2", CostumeList.pagePicture("""<head><meta property="og:title" content="x"><meta property="og:image" content="http://u.com/cdn/a.jpg?v=1&amp;w=2"><meta property="og:image:secure_url" content="https://b"></head>"""))
         assertEquals("https://u.com/b.png", CostumeList.pagePicture("<meta content='//u.com/b.png' property='og:image'/>")); assertNull(CostumeList.pagePicture("<p>none</p>"))

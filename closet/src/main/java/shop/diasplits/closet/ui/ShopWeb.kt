@@ -72,6 +72,12 @@ const val LIST_PICTURES = """
 })()
 """
 
+/** Neither words nor a picture anywhere on the page. */
+const val IS_BLANK = """
+(function(){ var b=document.body; if(!b) return true; if((b.innerText||'').trim().length>=20) return false;
+  return !Array.prototype.some.call(document.images,function(i){ return i.naturalWidth>=80; }); })()
+"""
+
 fun parsePage(raw: String?): Marked? = runCatching {
     val o = JSONObject(JSONTokener(raw).nextValue() as String)
     Marked("Page: ${o.optString("title")} ${o.optString("url").substringBefore("?")}\n" + o.getString("text"), o.optJSONArray("links").strings(), o.optJSONArray("images").strings())
@@ -81,11 +87,13 @@ fun parsePage(raw: String?): Marked? = runCatching {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, onDone: () -> Unit, onChart: ((String) -> Unit)? = null) {
+    val ctx = LocalContext.current
     var web by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     var here by remember { mutableStateOf(start) }
     val job = rememberJob()
     var round by remember { mutableStateOf(0) }
+    var blank by remember { mutableStateOf(false) }
     var pictures by remember { mutableStateOf<List<String>?>(null) }
     fun keepChart(make: () -> String?) = job.run("Saving the size chart…") { val f = make() ?: throw AppError("That picture couldn't be saved. Try Snap the screen instead."); withContext(Dispatchers.Main) { pictures = null; onChart?.invoke(f) }; null }
     BackHandler { val w = web; if (w != null && w.canGoBack()) w.goBack() else onClose() }
@@ -97,7 +105,8 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     JobLine(job)
                     if (onChart != null) {
-                        if (job.busy == null) Hint("Scroll to the size chart so it loads, then pick it. If it's text and not a picture, snap the screen.")
+                        if (blank) Hint("This listing isn't showing here. Open it in your browser or the shop's app, take a screenshot of the size chart, share it to Cesaille's Closet and choose Save as a size chart.")
+                        else if (job.busy == null) Hint("Scroll to the size chart so it loads, then pick it. If it's text and not a picture, snap the screen.")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button({ web?.evaluateJavascript(LIST_PICTURES) { raw ->
                                 val l = runCatching { org.json.JSONArray(JSONTokener(raw).nextValue() as String).strings() }.getOrDefault(emptyList())
@@ -110,6 +119,7 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
                                 keepChart { java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray().let { Media.addImage(store, it) } }
                             }, enabled = job.busy == null) { Text("Snap the screen") }
                         }
+                        TextButton({ openUrl(ctx, start) }) { Text("Open in my browser") }
                     }
                     else if (job.note == null && job.busy == null) Hint("Open your orders and scroll until the ones you want have loaded.")
                     if (onChart == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -131,7 +141,7 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             key(round) { AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
                 WebView(c).apply {
-                    settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.userAgentString = Http.AGENT
+                    settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.userAgentString = browserName(settings.userAgentString).ifBlank { Http.AGENT }
                     settings.loadWithOverviewMode = true; settings.useWideViewPort = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
                     settings.allowFileAccess = false; settings.allowContentAccess = false
                     CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -141,7 +151,11 @@ fun ShopScreen(store: Store, name: String, start: String, onClose: () -> Unit, o
                         override fun onPageStarted(v: WebView, u: String, i: android.graphics.Bitmap?) { loading = true; here = u }
                         // Android can stop a page to free memory. Unhandled, that closes the whole app.
                         override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { web = null; pictures = null; round++; job.note = "The page stopped, so it was opened again."; return true }
-                        override fun onPageFinished(v: WebView, u: String) { loading = false; here = u }
+                        override fun onPageFinished(v: WebView, u: String) {
+                            loading = false; here = u
+                            // Listings fill in after the page itself has loaded, so look a little later.
+                            if (onChart != null) v.postDelayed({ if (web === v && here == u) v.evaluateJavascript(IS_BLANK) { if (it == "true" && here == u) { blank = true; ActivityLog.problem("A listing stayed blank: ${Uri.parse(u).host}, ${Regex("Chrome/\\d+").find(v.settings.userAgentString)?.value}") } else blank = false } }, 6000)
+                        }
                     }
                     loadUrl(when { round == 0 -> start; round <= 2 -> here; else -> "about:blank" }) // a page that keeps dying isn't tried forever
                     web = this

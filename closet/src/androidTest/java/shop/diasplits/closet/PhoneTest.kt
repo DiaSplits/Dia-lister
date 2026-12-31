@@ -168,6 +168,10 @@ class PhoneTest {
         val picked = BitmapFactory.decodeFile(store.file(got[0]).path); assertEquals(800 to 420, picked.width to picked.height)
         val snap = BitmapFactory.decodeFile(store.file(got[1]).path); val c = snap.getPixel(snap.width / 2, snap.height / 2)
         assertTrue("Snap shows ${Integer.toHexString(c)}, not the red part on screen", Color.red(c) > 200 && Color.blue(c) < 60)
+        // A listing that never fills in says so, and offers the browser.
+        store.update { it.put(it.purchase("p7")!!.copy(url = "http://127.0.0.1:${server.localPort}/blank")) }
+        open(); tap("Purchases"); tap("Red ribbon choker"); seen("What it cost"); down("Get it from the listing"); tap("Get it from the listing")
+        seen("showing here", 25000); seen("Open in my browser"); shot("43-listing-blank")
         server.close()
     }
 
@@ -306,7 +310,7 @@ class PhoneTest {
             val ok = path == "/a.jpg" || path == "/products/glasses" || path.startsWith("/b.jpg_")
             okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(if (ok) 200 else 404).message("-").body(okhttp3.ResponseBody.create(null, if (path == "/products/glasses") """<meta property="og:image" content="//pics.example/a.jpg">""".toByteArray() else if (ok) png else ByteArray(0))).build()
         }.build()
-        fun piece(id: String, name: String, img: String) = """{"id":"$id","name":"$name","kind":"OUTFIT","stage":"ARRIVED","store":"AliExpress","currency":"USD","price":5236,"look":"COSPLAY","images":["$img"]}"""
+        fun piece(id: String, name: String, img: String) = """{"id":"$id","name":"$name","kind":"OUTFIT","stage":"ARRIVED","store":"AliExpress","currency":"USD","price":5236,"look":"COSPLAY","size":"XL","measures":"Bust: 99-102 cm","images":["$img"]${if (id == "q1") ""","chartImages":["$at/a.jpg"]""" else ""}}"""
         val text = """{"costumes":[{"id":"d0000000-0000-4000-8000-00000000000a","name":"Miyuki Takara","character":"Miyuki Takara","series":"Lucky Star","status":"READY","pieces":[${piece("q1", "Lucky Star uniform", "$at/a.jpg_220x220.jpg")},${piece("q2", "Pink wavy wig", "$at/b.jpg_220x220.jpg")},${piece("q3", "Glasses", "$at/gone.jpg")},${piece("q5", "Shoes", "page:$at/products/glasses")},${piece("q4", "Socks", "data:image/png;base64," + android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP))}],"mine":["$at/a.jpg?1","data:image/png;base64,${android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)}"]}]}"""
         val said = Importer.list(store, text.dropLast(1) + ""","mascots":["data:image/png;base64,${android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)}"]}""")
         assertEquals(1, store.mascots.value.size)
@@ -314,6 +318,8 @@ class PhoneTest {
         assertEquals(2, store.now.costume("d0000000-0000-4000-8000-00000000000a")!!.photos.also { l -> assertTrue(l.all { store.file(it).length() > 0 }) }.size)
         for (q in listOf("q1", "q2", "q4", "q5")) assertEquals(q, 1, store.now.purchase(q)!!.photos.size)
         assertTrue("$asked", asked.containsAll(listOf("/a.jpg", "/b.jpg", "/b.jpg_220x220.jpg"))); assertFalse(asked.contains("/a.jpg_220x220.jpg"))
+        assertEquals(1, store.now.purchase("q1")!!.charts.size); assertTrue(said, said.contains("Added 1 size chart."))
+        store.update { it.put(it.purchase("q2")!!.copy(size = "", measures = "")) }; assertTrue(Importer.list(store, text).contains("Filled in measurements for 1 piece.")); assertEquals("Bust: 99-102 cm", store.now.purchase("q2")!!.measures)
         val before = store.now; assertTrue(Importer.list(store, text).startsWith("Added 0 costumes and 0 pieces, with 0 pictures. 5 already here.")); assertEquals(before, store.now); Http.client = real
         open(); down("Miyuki"); shot("36-list-loaded"); tap("Miyuki Takara"); seen("Lucky Star"); down("Pink wavy wig"); shot("37-list-costume")
         open(); dev.wait(Until.findObject(By.desc("Settings")), 5000).click(); down("Load a costume list"); down("Pick mascot pictures"); shot("38-list-settings")

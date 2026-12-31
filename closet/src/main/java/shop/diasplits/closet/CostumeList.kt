@@ -4,18 +4,19 @@ import org.json.JSONObject
 
 /**
  * A sorted list of costumes with their pieces, made outside the app: {"costumes":[{a Costume, "pieces":[{a Purchase, "images":["https://…"]}],"mine":["https://…"]}]}.
- * "images" are the shop's pictures of a piece, "mine" are the person's own photos of the costume.
+ * "images" are the shop's pictures of a piece, "chartImages" are pictures of its size chart, "mine" are the person's own photos of the costume.
  * Loading adds to the closet. Costumes and purchases that are already here are filled in, never doubled or overwritten.
  */
 object CostumeList {
-    data class Piece(val purchase: Purchase, val images: List<String>)
+    data class Piece(val purchase: Purchase, val images: List<String>, val charts: List<String> = emptyList())
     data class Entry(val costume: Costume, val pieces: List<Piece>, val mine: List<String> = emptyList())
     /** [photos]: purchase id to picture links, for the pieces that have no picture yet. */
-    data class Loaded(val closet: Closet, val costumes: Int, val pieces: Int, val known: Int, val photos: Map<String, List<String>>, /** Costume id to own photos it doesn't have yet. */ val mine: Map<String, List<String>> = emptyMap())
+    data class Loaded(val closet: Closet, val costumes: Int, val pieces: Int, val known: Int, val photos: Map<String, List<String>>, /** Costume id to own photos it doesn't have yet. */ val mine: Map<String, List<String>> = emptyMap(),
+        /** Purchase id to size chart links, for the pieces without a chart. */ val charts: Map<String, List<String>> = emptyMap(), /** Pieces already here that got their measurements now. */ val measured: Int = 0)
 
     fun parse(text: String): List<Entry> {
         val l = runCatching { JSONObject(text).getJSONArray("costumes").objects().map { o ->
-            Entry(Costume.fromJson(o), o.optJSONArray("pieces").objects().map { Piece(Purchase.fromJson(it), it.optJSONArray("images").strings()) }, o.optJSONArray("mine").strings())
+            Entry(Costume.fromJson(o), o.optJSONArray("pieces").objects().map { Piece(Purchase.fromJson(it), it.optJSONArray("images").strings(), it.optJSONArray("chartImages").strings()) }, o.optJSONArray("mine").strings())
         } }.getOrNull()
         if (l.isNullOrEmpty()) throw AppError("That isn't a costume list.")
         return l
@@ -45,7 +46,7 @@ object CostumeList {
         val taken = list.map { it.costume.id }.toMutableSet()
         val used = list.flatMap { e -> e.pieces.map { it.purchase.id } }.toMutableSet()
         var costumes = 0; var added = 0; var known = 0
-        val photos = LinkedHashMap<String, List<String>>(); val mine = LinkedHashMap<String, List<String>>()
+        val photos = LinkedHashMap<String, List<String>>(); val mine = LinkedHashMap<String, List<String>>(); val charts = LinkedHashMap<String, List<String>>(); var measured = 0
         for (e in list) {
             val old = e.pieces.map { x -> c.purchase(x.purchase.id) ?: find(x.purchase, c.purchases.filter { it.id !in used })?.also { used += it.id } }
             fun same(o: Costume) = fits(o.character.ifBlank { o.name }, e.costume.character) && (o.series.isBlank() || fits(o.series, e.costume.series))
@@ -59,12 +60,20 @@ object CostumeList {
             e.mine.filter { fileName(it) !in home?.photos.orEmpty() }.let { if (it.isNotEmpty()) mine[id] = (mine[id].orEmpty() + it).distinct() }
             e.pieces.forEachIndexed { i, x ->
                 val was = old[i]
-                val p = if (was == null) { added++; x.purchase.copy(costumeId = id) } else { known++; was.copy(costumeId = was.costumeId.ifBlank { id }, orderNo = was.orderNo.ifBlank { x.purchase.orderNo }, url = was.url.ifBlank { x.purchase.url }) }
+                val p = if (was == null) { added++; x.purchase.copy(costumeId = id) } else { known++; was.copy(costumeId = was.costumeId.ifBlank { id }, orderNo = was.orderNo.ifBlank { x.purchase.orderNo }, url = was.url.ifBlank { x.purchase.url }).sized(x.purchase) }
                 out = if (was == null) out.copy(purchases = out.purchases + p) else out.put(p)
                 if (p.photos.isEmpty() && x.images.isNotEmpty()) photos[p.id] = x.images
+                if (p.charts.isEmpty() && x.charts.isNotEmpty()) charts[p.id] = x.charts
+                if (was != null && was.measures.isBlank() && p.measures.isNotBlank()) measured++
             }
         }
-        return Loaded(out, costumes, added, known, photos, mine)
+        return Loaded(out, costumes, added, known, photos, mine, charts, measured)
+    }
+
+    /** Measurements belong to a size, so they are only taken over when the size is the same or wasn't filled in. */
+    private fun Purchase.sized(o: Purchase): Purchase {
+        val same = size.isBlank() || o.size.isBlank() || size.trim().equals(o.size.trim(), true)
+        return if (!same) this else copy(size = size.ifBlank { o.size }, measures = measures.ifBlank { o.measures })
     }
 
     /** An own photo always gets the same file name, so loading a list again doesn't add it twice. */

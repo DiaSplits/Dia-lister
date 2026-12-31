@@ -34,3 +34,6 @@ object SizeChart {
     fun read(s: Store, chart: String, size: String): String =
         format(Gemini.ask(s, prompt(size), "image/jpeg" to s.file(chart).readBytes())).ifBlank { throw AppError("Size $size isn't in that chart. Check the size, or type the measurements in.") }
 }
+
+/** This phone's own browser name. Without the in-app mark, and never an invented version, because shops check that it fits the browser. */
+fun browserName(own: String?): String = own.orEmpty().replace("; wv)", ")").replace(Regex("Version/[\\d.]+ "), "")
