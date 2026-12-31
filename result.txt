@@ -1,0 +1,8 @@
+
+shop.diasplits.closet.PhoneTest:.........
+
+Time: 236.598
+
+OK (9 tests)
+
+
