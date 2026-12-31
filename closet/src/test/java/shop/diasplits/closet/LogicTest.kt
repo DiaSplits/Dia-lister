@@ -193,6 +193,15 @@ class LogicTest {
         assertTrue(runCatching { CostumeList.parse("{}") }.exceptionOrNull() is AppError); assertTrue(runCatching { CostumeList.parse("nope") }.exceptionOrNull() is AppError)
     }
 
+    @Test fun ownPhotosGoOnTheCostume() {
+        val list = CostumeList.parse("""{"costumes":[{"id":"L1","name":"Mikuru Asahina","character":"Mikuru Asahina","series":"Haruhi Suzumiya","pieces":[${piece("l1", "Orange wig", 1874, "811")}],"mine":["https://i/me1.jpg","https://i/me2.jpg"]}]}""")
+        // On a costume that is already here under its own id, next to the photos it has.
+        val mine = Closet(listOf(Costume("m", "Mikuru", "Mikuru", "The Melancholy of Haruhi Suzumiya", photos = listOf("own.jpg", CostumeList.fileName("https://i/me1.jpg")))), listOf(Purchase("l1", "m", "Orange wig", orderNo = "811", price = 1874)))
+        val r = CostumeList.load(mine, list)
+        assertEquals(mapOf("m" to listOf("https://i/me2.jpg")), r.mine); assertEquals(mine, r.closet); assertEquals(0, r.costumes + r.pieces)
+        assertEquals(mapOf("L1" to listOf("https://i/me1.jpg", "https://i/me2.jpg")), CostumeList.load(Closet(), list).mine)
+    }
+
     @Test fun findsCostumesByTyping() {
         val lucy = Costume(name = "Lucy (bunny)", character = "Lucy", series = "Cyberpunk: Edgerunners", location = "Bag 4")
         for (q in listOf("", "lucy", "LUCY cyber", "bunny ", "bag 4")) assertTrue(q, lucy.matches(q))

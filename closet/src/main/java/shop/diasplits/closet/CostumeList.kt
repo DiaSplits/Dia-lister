@@ -3,18 +3,19 @@ package shop.diasplits.closet
 import org.json.JSONObject
 
 /**
- * A sorted list of costumes with their pieces, made outside the app: {"costumes":[{a Costume, "pieces":[{a Purchase, "images":["https://…"]}]}]}.
+ * A sorted list of costumes with their pieces, made outside the app: {"costumes":[{a Costume, "pieces":[{a Purchase, "images":["https://…"]}],"mine":["https://…"]}]}.
+ * "images" are the shop's pictures of a piece, "mine" are the person's own photos of the costume.
  * Loading adds to the closet. Costumes and purchases that are already here are filled in, never doubled or overwritten.
  */
 object CostumeList {
     data class Piece(val purchase: Purchase, val images: List<String>)
-    data class Entry(val costume: Costume, val pieces: List<Piece>)
+    data class Entry(val costume: Costume, val pieces: List<Piece>, val mine: List<String> = emptyList())
     /** [photos]: purchase id to picture links, for the pieces that have no picture yet. */
-    data class Loaded(val closet: Closet, val costumes: Int, val pieces: Int, val known: Int, val photos: Map<String, List<String>>)
+    data class Loaded(val closet: Closet, val costumes: Int, val pieces: Int, val known: Int, val photos: Map<String, List<String>>, /** Costume id to own photos it doesn't have yet. */ val mine: Map<String, List<String>> = emptyMap())
 
     fun parse(text: String): List<Entry> {
         val l = runCatching { JSONObject(text).getJSONArray("costumes").objects().map { o ->
-            Entry(Costume.fromJson(o), o.optJSONArray("pieces").objects().map { Piece(Purchase.fromJson(it), it.optJSONArray("images").strings()) })
+            Entry(Costume.fromJson(o), o.optJSONArray("pieces").objects().map { Piece(Purchase.fromJson(it), it.optJSONArray("images").strings()) }, o.optJSONArray("mine").strings())
         } }.getOrNull()
         if (l.isNullOrEmpty()) throw AppError("That isn't a costume list.")
         return l
@@ -41,7 +42,7 @@ object CostumeList {
         val taken = list.map { it.costume.id }.toMutableSet()
         val used = list.flatMap { e -> e.pieces.map { it.purchase.id } }.toMutableSet()
         var costumes = 0; var added = 0; var known = 0
-        val photos = LinkedHashMap<String, List<String>>()
+        val photos = LinkedHashMap<String, List<String>>(); val mine = LinkedHashMap<String, List<String>>()
         for (e in list) {
             val old = e.pieces.map { x -> c.purchase(x.purchase.id) ?: find(x.purchase, c.purchases.filter { it.id !in used })?.also { used += it.id } }
             fun same(o: Costume) = fits(o.character.ifBlank { o.name }, e.costume.character) && (o.series.isBlank() || fits(o.series, e.costume.series))
@@ -52,6 +53,7 @@ object CostumeList {
             if (home == null) { out = out.copy(costumes = out.costumes + e.costume); costumes++ }
             else { taken += home.id; out = out.put(home.copy(series = home.series.ifBlank { e.costume.series }, character = home.character.ifBlank { e.costume.character }, size = home.size.ifBlank { e.costume.size })) }
             val id = home?.id ?: e.costume.id
+            e.mine.filter { fileName(it) !in home?.photos.orEmpty() }.let { if (it.isNotEmpty()) mine[id] = (mine[id].orEmpty() + it).distinct() }
             e.pieces.forEachIndexed { i, x ->
                 val was = old[i]
                 val p = if (was == null) { added++; x.purchase.copy(costumeId = id) } else { known++; was.copy(costumeId = was.costumeId.ifBlank { id }, orderNo = was.orderNo.ifBlank { x.purchase.orderNo }, url = was.url.ifBlank { x.purchase.url }) }
@@ -59,8 +61,11 @@ object CostumeList {
                 if (p.photos.isEmpty() && x.images.isNotEmpty()) photos[p.id] = x.images
             }
         }
-        return Loaded(out, costumes, added, known, photos)
+        return Loaded(out, costumes, added, known, photos, mine)
     }
+
+    /** An own photo always gets the same file name, so loading a list again doesn't add it twice. */
+    fun fileName(link: String) = "mine-" + java.util.UUID.nameUUIDFromBytes(link.toByteArray()) + ".jpg"
 
     fun pagePicture(html: String): String? = Regex("(?is)<meta\\b[^>]*og:image(?::secure_url)?[\"'][^>]*>").findAll(html).firstNotNullOfOrNull { Regex("(?i)content=[\"']([^\"']+)").find(it.value)?.groupValues?.get(1) }
         ?.replace("&amp;", "&")?.let { if (it.startsWith("//")) "https:$it" else it.replaceFirst("http://", "https://") }?.takeIf { it.startsWith("https://") }

@@ -149,7 +149,7 @@ object Importer {
         var res: CostumeList.Loaded? = null
         s.update { c -> CostumeList.load(c, entries).also { res = it }.closet }
         val r = res!!
-        ActivityLog.add("Loaded a list: ${r.costumes} new costumes, ${r.pieces} new pieces, ${r.known} already here, ${r.photos.size} pictures to fetch")
+        ActivityLog.add("Loaded a list: ${r.costumes} new costumes, ${r.pieces} new pieces, ${r.known} already here, ${r.photos.size} pictures to fetch, ${r.mine.values.sumOf { it.size }} of your own photos")
         val done = java.util.concurrent.atomic.AtomicInteger(); val got = java.util.concurrent.atomic.AtomicInteger()
         val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
         say("Getting pictures…")
@@ -160,10 +160,19 @@ object Importer {
                 say("Getting pictures… ${done.incrementAndGet()} of ${r.photos.size}")
             } }.forEach { it.get() }
         } finally { pool.shutdownNow() }
+        // One after the other, so a costume's photos keep the order of the list.
+        var own = 0
+        r.mine.forEach { (id, links) -> links.forEach { link ->
+            picture(s, link)?.let { n ->
+                val name = CostumeList.fileName(link)
+                if (s.file(n).renameTo(s.file(name))) { own++; s.update { c -> c.costume(id)?.let { c.put(it.copy(photos = (it.photos + name).distinct())) } ?: c } }
+            }
+        } }
         Rates.fill(s)
-        val missed = r.photos.size - got.get()
-        if (missed > 0) ActivityLog.problem("$missed of ${r.photos.size} pictures from the list couldn't be fetched")
+        val all = r.photos.size + r.mine.values.sumOf { it.size }; val missed = all - got.get() - own
+        if (missed > 0) ActivityLog.problem("$missed of $all pictures from the list couldn't be fetched")
         return listOfNotNull("Added ${r.costumes} costume${if (r.costumes == 1) "" else "s"} and ${r.pieces} piece${if (r.pieces == 1) "" else "s"}, with ${got.get()} picture${if (got.get() == 1) "" else "s"}.",
+            if (own > 0) "Added $own of your own photo${if (own == 1) "" else "s"}." else null,
             if (r.known > 0) "${r.known} already here." else null,
             if (missed > 0) "$missed picture${if (missed == 1) "" else "s"} didn't load. Load the list again to try those once more." else null).joinToString(" ")
     }
