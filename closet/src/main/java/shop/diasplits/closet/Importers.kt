@@ -160,6 +160,7 @@ object Importer {
                 say("Getting pictures… ${done.incrementAndGet()} of ${r.photos.size}")
             } }.forEach { it.get() }
         } finally { pool.shutdownNow() }
+        Rates.fill(s)
         val missed = r.photos.size - got.get()
         if (missed > 0) ActivityLog.problem("$missed of ${r.photos.size} pictures from the list couldn't be fetched")
         return listOfNotNull("Added ${r.costumes} costume${if (r.costumes == 1) "" else "s"} and ${r.pieces} piece${if (r.pieces == 1) "" else "s"}, with ${got.get()} picture${if (got.get() == 1) "" else "s"}.",
@@ -169,6 +170,8 @@ object Importer {
 
     private fun picture(s: Store, link: String): String? {
         if (link.startsWith("data:image/")) return runCatching { Media.addImage(s, android.util.Base64.decode(link.substringAfter(','), android.util.Base64.DEFAULT)) }.getOrNull()
+        // "page:" is a product page: its main picture is in its og:image tag.
+        val link = if (!link.startsWith("page:")) link else runCatching { Http.client.newCall(Request.Builder().url(link.substring(5)).header("User-Agent", Http.AGENT).build()).execute().use { if (it.isSuccessful) CostumeList.pagePicture(it.body?.string().orEmpty()) else null } }.getOrNull() ?: return null
         val big = CostumeList.full(link)
         return Media.download(s, big) ?: if (big != link) Media.download(s, link) else null
     }

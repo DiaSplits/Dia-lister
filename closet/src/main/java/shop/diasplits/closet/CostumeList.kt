@@ -62,6 +62,9 @@ object CostumeList {
         return Loaded(out, costumes, added, known, photos)
     }
 
+    fun pagePicture(html: String): String? = Regex("(?is)<meta\\b[^>]*og:image(?::secure_url)?[\"'][^>]*>").findAll(html).firstNotNullOfOrNull { Regex("(?i)content=[\"']([^\"']+)").find(it.value)?.groupValues?.get(1) }
+        ?.replace("&amp;", "&")?.let { if (it.startsWith("//")) "https:$it" else it.replaceFirst("http://", "https://") }?.takeIf { it.startsWith("https://") }
+
     /** Shop lists show small copies, like photo.jpg_220x220q75.jpg_.avif. The full picture is the address without that ending. */
     fun full(url: String): String = url.replace(Regex("(?i)(\\.(?:jpe?g|png|webp))_[^/?]*(\\?.*)?$"), "$1")
 }

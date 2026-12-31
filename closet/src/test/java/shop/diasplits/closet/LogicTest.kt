@@ -194,6 +194,8 @@ class LogicTest {
     }
 
     @Test fun fullSizePictures() {
+        assertEquals("https://u.com/cdn/a.jpg?v=1&w=2", CostumeList.pagePicture("""<head><meta property="og:title" content="x"><meta property="og:image" content="http://u.com/cdn/a.jpg?v=1&amp;w=2"><meta property="og:image:secure_url" content="https://b"></head>"""))
+        assertEquals("https://u.com/b.png", CostumeList.pagePicture("<meta content='//u.com/b.png' property='og:image'/>")); assertNull(CostumeList.pagePicture("<p>none</p>"))
         assertEquals("https://ae01.alicdn.com/kf/S1.jpg", CostumeList.full("https://ae01.alicdn.com/kf/S1.jpg_220x220q75.jpg_.avif"))
         assertEquals("https://img.alicdn.com/i/a.png", CostumeList.full("https://img.alicdn.com/i/a.png_60x60.jpg"))
         for (u in listOf("https://x/a.jpg", "https://x/a_b.jpg?v=1", "https://x/pic")) assertEquals(u, CostumeList.full(u))
