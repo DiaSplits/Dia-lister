@@ -56,7 +56,7 @@ fun Modifier.pawTracks(color: Color) = drawBehind {
 @Composable
 fun Puppy(size: Dp, modifier: Modifier = Modifier) = Box(modifier.size(size).clip(CircleShape).background(Color(0xFFFFE99A)), contentAlignment = Alignment.Center) {
     val own by Store.get(LocalContext.current).mascots.collectAsState()
-    if (own.isEmpty()) Image(painterResource(R.drawable.puppy), null, Modifier.fillMaxSize(0.8f))
+    if (own.isEmpty()) Image(painterResource(R.drawable.puppy), null, Modifier.fillMaxSize(0.84f).align(Alignment.BottomCenter))
     else AsyncImage(if (size >= 100.dp) own.first() else own.last(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 }
 
