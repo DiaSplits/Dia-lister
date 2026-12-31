@@ -28,6 +28,7 @@ fun SettingsScreen(store: Store, closet: Closet, onLog: () -> Unit, onBack: () -
     var restore by remember { mutableStateOf<android.net.Uri?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u -> if (u != null) job.run("Backing up…") { Backup.write(store, u) } }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restore = it }
+    val list = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) Scan.run("Loading the list…") { say -> Importer.list(store, String(Media.read(store.ctx, u)), say) } }
     Page("Settings", onBack) {
         JobLine(job)
         Heading("Backup")
@@ -35,6 +36,11 @@ fun SettingsScreen(store: Store, closet: Closet, onLog: () -> Unit, onBack: () -
         Hint("Everything is kept on this phone. " + (last?.let { "Last backup ${day(it)}." } ?: "You haven't made a backup yet.") + " Save one to Google Drive now and then.")
         Button({ save.launch("Cesailles-Closet-${LocalDate.now()}.zip") }, enabled = job.busy == null) { Text("Save a backup") }
         OutlinedButton({ open.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = job.busy == null) { Text("Restore a backup") }
+
+        Heading("Costume list")
+        Hint("Adds a list of costumes sorted for you, with each piece's price and shop picture. Nothing already in your closet is replaced or added twice.")
+        JobLine(Scan)
+        OutlinedButton({ list.launch(arrayOf("*/*")) }, enabled = Scan.busy == null) { Text("Load a costume list") }
 
         Heading("Reading orders")
         Hint("Google's Gemini reads order pages, emails and receipts, so their text is sent to Google when you tap Read. AliExpress order emails are read on this phone instead: only the item names and pictures go to Gemini, to spot cosplays. Use the key from DiaLister, or get one from Google AI Studio.")

@@ -171,4 +171,31 @@ class LogicTest {
         assertEquals("Sailor Moon Cosplay Costume Size M", Resale.title(c, true, p)); assertEquals(Resale.listingId(c, false, p), Resale.listingId(c, false, p.reversed()))
         assertEquals("CC-ABCDEF12", c.code)
     }
+
+    private fun piece(id: String, name: String, price: Long, order: String = "", img: String = "https://i/$id.jpg") = """{"id":"$id","name":"$name","kind":"WIG","store":"AliExpress","orderNo":"$order","price":$price,"date":1000,"images":["$img"]}"""
+    private val sorted = """{"costumes":[
+      {"id":"L1","name":"Mikuru Asahina","character":"Mikuru Asahina","series":"Haruhi Suzumiya","pieces":[${piece("l1", "Orange wig lace front", 1874, "811")},${piece("l2", "Haruhi school uniform", 7797, "812")}]},
+      {"id":"L2","name":"Marin maid","character":"Marin","series":"My Dress-Up Darling","pieces":[${piece("l3", "Marin maid dress", 3111)}]},
+      {"id":"L3","name":"Marin race queen","character":"Marin","series":"My Dress-Up Darling","pieces":[${piece("l4", "Marin race suit", 3747)}]}]}"""
+
+    @Test fun costumeListFillsInWithoutDoubling() {
+        val mine = Closet(
+            listOf(Costume("m", "Mikuru", "Mikuru", "The Melancholy of Haruhi Suzumiya"), Costume("k", "Marin", "Marin Kitagawa", "My Dress-Up Darling")),
+            listOf(Purchase("a", "m", "My orange wig", listed = "Orange wig l...", store = "AliExpress", orderNo = "811", price = 1874, photos = listOf("x.jpg")), Purchase("b", "", "Haruhi school uniform", store = "AliExpress", price = 7797)))
+        val r = CostumeList.load(mine, CostumeList.parse(sorted))
+        assertEquals(2, r.costumes); assertEquals(2, r.pieces); assertEquals(2, r.known)
+        assertEquals(listOf("m", "k", "L2", "L3"), r.closet.costumes.map { it.id }) // two Marins in the list, so neither is assumed to be the one here
+        assertEquals("My orange wig", r.closet.purchase("a")!!.name); assertEquals("m", r.closet.purchase("b")!!.costumeId); assertEquals("812", r.closet.purchase("b")!!.orderNo)
+        assertEquals(setOf("b", "l3", "l4"), r.photos.keys)
+        val again = CostumeList.load(r.closet, CostumeList.parse(sorted))
+        assertEquals(r.closet, again.closet); assertEquals(0, again.costumes + again.pieces)
+        val fresh = CostumeList.load(Closet(), CostumeList.parse(sorted)); assertEquals(3, fresh.costumes); assertEquals(4, fresh.pieces); assertEquals("L1", fresh.closet.purchase("l2")!!.costumeId)
+        assertTrue(runCatching { CostumeList.parse("{}") }.exceptionOrNull() is AppError); assertTrue(runCatching { CostumeList.parse("nope") }.exceptionOrNull() is AppError)
+    }
+
+    @Test fun fullSizePictures() {
+        assertEquals("https://ae01.alicdn.com/kf/S1.jpg", CostumeList.full("https://ae01.alicdn.com/kf/S1.jpg_220x220q75.jpg_.avif"))
+        assertEquals("https://img.alicdn.com/i/a.png", CostumeList.full("https://img.alicdn.com/i/a.png_60x60.jpg"))
+        for (u in listOf("https://x/a.jpg", "https://x/a_b.jpg?v=1", "https://x/pic")) assertEquals(u, CostumeList.full(u))
+    }
 }

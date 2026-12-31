@@ -287,6 +287,26 @@ class PhoneTest {
         dev.findObject(By.desc("Close shop")).click(); seen("Order pages")
     }
 
+    @Test fun p_loadsACostumeList() {
+        val png = Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888).run { eraseColor(Color.rgb(250, 160, 190)); ByteArrayOutputStream().also { compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray() }
+        // A tiny picture shop: the full size works for one picture, only the small copy for the other, and one is gone.
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>()); val at = "https://pics.example"; val real = Http.client
+        Http.client = real.newBuilder().addInterceptor { chain ->
+            val path = chain.request().url.encodedPath; asked += path
+            val ok = path == "/a.jpg" || path.startsWith("/b.jpg_")
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(if (ok) 200 else 404).message("-").body(okhttp3.ResponseBody.create(null, if (ok) png else ByteArray(0))).build()
+        }.build()
+        fun piece(id: String, name: String, img: String) = """{"id":"$id","name":"$name","kind":"OUTFIT","stage":"ARRIVED","store":"AliExpress","currency":"USD","price":5236,"look":"COSPLAY","images":["$img"]}"""
+        val text = """{"costumes":[{"id":"d0000000-0000-4000-8000-00000000000a","name":"Miyuki Takara","character":"Miyuki Takara","series":"Lucky Star","status":"READY","pieces":[${piece("q1", "Lucky Star uniform", "$at/a.jpg_220x220.jpg")},${piece("q2", "Pink wavy wig", "$at/b.jpg_220x220.jpg")},${piece("q3", "Glasses", "$at/gone.jpg")},${piece("q4", "Socks", "data:image/png;base64," + android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP))}]}]}"""
+        val said = Importer.list(store, text)
+        assertTrue(said, said.startsWith("Added 1 costume and 4 pieces, with 3 pictures.") && said.contains("1 picture didn't load"))
+        for (q in listOf("q1", "q2", "q4")) assertEquals(q, 1, store.now.purchase(q)!!.photos.size)
+        assertTrue("$asked", asked.containsAll(listOf("/a.jpg", "/b.jpg", "/b.jpg_220x220.jpg"))); assertFalse(asked.contains("/a.jpg_220x220.jpg"))
+        val before = store.now; assertTrue(Importer.list(store, text).startsWith("Added 0 costumes and 0 pieces, with 0 pictures. 4 already here.")); assertEquals(before, store.now); Http.client = real
+        open(); down("Miyuki"); shot("36-list-loaded"); tap("Miyuki Takara"); seen("Lucky Star"); down("Pink wavy wig"); shot("37-list-costume")
+        open(); dev.wait(Until.findObject(By.desc("Settings")), 5000).click(); down("Load a costume list"); shot("38-list-settings")
+    }
+
     @Test fun g_emptyCloset() {
         store.update { Closet() }
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))

@@ -143,6 +143,36 @@ object Importer {
         ).joinToString(" ")
     }
 
+    /** Loads a sorted costume list, then fetches the shop's picture of each piece. Pictures that didn't come are tried again when the list is loaded again. */
+    fun list(s: Store, text: String, say: (String) -> Unit = {}): String {
+        val entries = CostumeList.parse(text)
+        var res: CostumeList.Loaded? = null
+        s.update { c -> CostumeList.load(c, entries).also { res = it }.closet }
+        val r = res!!
+        ActivityLog.add("Loaded a list: ${r.costumes} new costumes, ${r.pieces} new pieces, ${r.known} already here, ${r.photos.size} pictures to fetch")
+        val done = java.util.concurrent.atomic.AtomicInteger(); val got = java.util.concurrent.atomic.AtomicInteger()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        say("Getting pictures…")
+        try {
+            r.photos.map { (id, links) -> pool.submit {
+                val files = links.mapNotNull { picture(s, it) }
+                if (files.isNotEmpty()) { got.incrementAndGet(); s.update { c -> c.purchase(id)?.let { c.put(it.copy(photos = it.photos + files)) } ?: c } }
+                say("Getting pictures… ${done.incrementAndGet()} of ${r.photos.size}")
+            } }.forEach { it.get() }
+        } finally { pool.shutdownNow() }
+        val missed = r.photos.size - got.get()
+        if (missed > 0) ActivityLog.problem("$missed of ${r.photos.size} pictures from the list couldn't be fetched")
+        return listOfNotNull("Added ${r.costumes} costume${if (r.costumes == 1) "" else "s"} and ${r.pieces} piece${if (r.pieces == 1) "" else "s"}, with ${got.get()} picture${if (got.get() == 1) "" else "s"}.",
+            if (r.known > 0) "${r.known} already here." else null,
+            if (missed > 0) "$missed picture${if (missed == 1) "" else "s"} didn't load. Load the list again to try those once more." else null).joinToString(" ")
+    }
+
+    private fun picture(s: Store, link: String): String? {
+        if (link.startsWith("data:image/")) return runCatching { Media.addImage(s, android.util.Base64.decode(link.substringAfter(','), android.util.Base64.DEFAULT)) }.getOrNull()
+        val big = CostumeList.full(link)
+        return Media.download(s, big) ?: if (big != link) Media.download(s, link) else null
+    }
+
     fun receipt(s: Store, bytes: ByteArray): String {
         val pdf = Media.isPdf(bytes)
         val name = Media.addReceipt(s, bytes)
