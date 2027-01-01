@@ -200,6 +200,13 @@ object Shipping {
         remove(s, t.soldAt, t.itemId)
     }
 
+    /** Drops the not-yet-shipped package for one particular sale: same item and site, closest to [time] (within a day). */
+    fun removeNear(s: Store, itemId: String, platform: String, time: Long) {
+        val t = load(s).filter { it.itemId == itemId && it.platform == platform && !it.shipped && kotlin.math.abs(it.soldAt - time) < 24L * 3600_000 }
+            .minByOrNull { kotlin.math.abs(it.soldAt - time) } ?: return
+        remove(s, t.soldAt, t.itemId)
+    }
+
     /** Reminds you about anything due within a day. Called by the hourly check. */
     fun remind(ctx: Context) {
         val s = Store.get(ctx)

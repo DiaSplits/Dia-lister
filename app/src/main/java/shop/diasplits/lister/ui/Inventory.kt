@@ -490,6 +490,18 @@ fun InventoryScreen(
                         openShips.sortedWith(compareBy({ it.packed }, { it.shipBy })).forEach { t ->
                             val hoursLeft = ((t.shipBy - System.currentTimeMillis()) / 3_600_000L)
                             var rowMenu by remember(t.soldAt, t.itemId) { mutableStateOf(false) }
+                            var undoAsk by remember(t.soldAt, t.itemId) { mutableStateOf(false) }
+                            if (undoAsk) AlertDialog(
+                                onDismissRequest = { undoAsk = false },
+                                title = { Text("Undo this ${t.platform} sale?") },
+                                text = { Text(t.name + (if (t.buyer.isNotBlank()) "\nBuyer: ${t.buyer}" else "") +
+                                    "\n\nIt goes back in stock and comes off To ship. Other sales of this item stay.") },
+                                confirmButton = { TextButton(onClick = {
+                                    undoAsk = false
+                                    scope.launch { shipMsg = shop.diasplits.lister.SyncEngine.undoSale(ctx, t.itemId, t.platform, t.soldAt) }
+                                }) { Text("Undo ${t.platform} sale") } },
+                                dismissButton = { TextButton(onClick = { undoAsk = false }) { Text("Keep it") } },
+                            )
                             val photo = store.get(t.itemId)?.photos?.firstOrNull()
                             val morePhotos = t.alsoItems.mapNotNull { id -> store.get(id)?.photos?.firstOrNull()?.let { id to it } }
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -536,7 +548,7 @@ fun InventoryScreen(
                                         DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
                                             DropdownMenuItem(text = { Text("Didn't get paid — undo sale") }, onClick = {
                                                 rowMenu = false
-                                                scope.launch { shipMsg = shop.diasplits.lister.SyncEngine.undoSale(ctx, t.itemId) }
+                                                undoAsk = true
                                             })
                                             // Same buyer, separate sales (e.g. a Vinted bundle that wasn't caught): make it one package.
                                             openShips.filter { o -> o.platform == t.platform && !(o.soldAt == t.soldAt && o.itemId == t.itemId) }.forEach { o ->

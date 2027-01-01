@@ -57,6 +57,12 @@ object Ledger {
         _entries.value = _entries.value - last; save(); return last
     }
 
+    /** Takes back one particular sale of an item: the one on [channel] closest to [time]. */
+    @Synchronized fun removeNear(ctx: Context, itemId: String, channel: String, time: Long): LedgerEntry? {
+        val hit = load(ctx).filter { it.itemId == itemId && it.channel == channel }.minByOrNull { kotlin.math.abs(it.time - time) } ?: return null
+        _entries.value = _entries.value - hit; save(); return hit
+    }
+
     /** First run: market sales from your shows, plus the last online sale of each sold listing. */
     private fun backfill(ctx: Context) {
         val items = Store.get(ctx).items.value.associateBy { it.id }

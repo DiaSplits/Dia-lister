@@ -161,7 +161,11 @@ object SyncEngine {
                         }
                         linked++
                     }
-                    if (w.sold) events += SaleEvent(item.id, Platform.VINTED, 1)
+                    val undoneKey = "undone_vinted_" + w.id
+                    if (w.sold) {
+                        if (now - store.long("undo_${item.id}_VINTED", 0) < 3L * 24 * 3600_000) store.setLong(undoneKey, now)
+                        events += SaleEvent(item.id, Platform.VINTED, 1)
+                    } else if (store.long(undoneKey, 0) > 0) store.setLong(undoneKey, 0) // live again: a later sale counts
                 }
                 if (linked > 0) log += "Linked $linked Vinted listing(s)."
             }
@@ -323,6 +327,8 @@ object SyncEngine {
 
         // Skip a sale you undid in the last 3 days (an unpaid offer can still show as sold for a while).
         events.removeAll { e -> now - store.long("undo_${e.itemId}_${e.platform?.name}", 0) < 3L * 24 * 3600_000 }
+        // Vinted can keep showing an undone listing as sold: don't count it again after those 3 days either.
+        events.removeAll { e -> e.platform == Platform.VINTED && vintedUndone(store, e.itemId) }
         for (e in events) log += markSold(ctx, e.itemId, e.platform, "", e.units).also { if (it.isNotBlank()) ActivityLog.add("sale", it) }
 
         DiaWidget.refresh(ctx)
@@ -406,6 +412,11 @@ object SyncEngine {
             "Try a small price drop, a fresh relist, or bring ${if (old.size == 1) "it" else "them"} to your next show. Open DiaLister → Old.",
             null, old.singleOrNull()?.id,
         )
+    }
+
+    private fun vintedUndone(s: Store, itemId: String): Boolean {
+        val listing = s.get(itemId)?.listing(Platform.VINTED)?.listingId.orEmpty()
+        return listing.isNotBlank() && s.long("undone_vinted_$listing", 0) > 0
     }
 
     private fun remindRelists(ctx: Context) {
@@ -532,15 +543,21 @@ object SyncEngine {
     /**
      * Takes back a sale that didn't happen (an accepted offer that was never paid, a mis-tap):
      * puts the stock back, removes it from To ship and your sales, and brings listings back up where it can.
+     * With [channel] and [time] it takes back that exact sale; without them, the item's newest one.
      */
-    suspend fun undoSale(ctx: Context, id: String): String {
+    suspend fun undoSale(ctx: Context, id: String, channel: String? = null, time: Long = 0): String {
         val store = Store.get(ctx)
         val before = store.get(id) ?: return ""
         if (before.soldCount <= 0 && !before.sold) return "That item has no sale to undo."
-        val entry = Ledger.removeLatest(ctx, id)
+        val exact = channel != null
+        val entry = if (channel == null) Ledger.removeLatest(ctx, id)
+            else Ledger.removeNear(ctx, id, if (channel == Platform.WIX.label) "Website" else channel, time)
+                ?: return "Couldn't find that $channel sale, so nothing was changed."
         val units = (entry?.units ?: 1).coerceAtLeast(1)
-        val on = before.soldOn ?: entry?.channel?.let { c -> Platform.values().firstOrNull { it.label == c } }
-        Shipping.removeLatestFor(store, id)
+        val entryOn = entry?.channel?.let { c -> if (c == "Website") Platform.WIX else Platform.values().firstOrNull { it.label == c } }
+        val on = if (exact) entryOn else before.soldOn ?: entryOn
+        if (!exact) Shipping.removeLatestFor(store, id)
+        else if (on != null) Shipping.removeNear(store, id, on.label, time)
         store.setLong("undo_${id}_${on?.name}", System.currentTimeMillis())
         store.setLong("depop_qty_$id", -1)
         val wasSoldOut = before.sold
@@ -554,7 +571,7 @@ object SyncEngine {
                 val l = n.listing(p)
                 n = when {
                     // Where it "sold": the listing is still there once the sale falls through.
-                    l.state == ListingState.SOLD && (p == on || wasSoldOut) -> n.withListing(p, l.copy(state = ListingState.LISTED, message = "Sale undone — check it's still live"))
+                    l.state == ListingState.SOLD && (p == on || (wasSoldOut && !exact)) -> n.withListing(p, l.copy(state = ListingState.LISTED, message = "Sale undone — check it's still live"))
                     // Never got removed by hand: it's still up.
                     wasSoldOut && l.state == ListingState.NEEDS_DELIST -> n.withListing(p, l.copy(state = ListingState.LISTED, message = ""))
                     else -> n

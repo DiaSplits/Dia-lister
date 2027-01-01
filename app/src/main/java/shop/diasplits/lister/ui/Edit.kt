@@ -709,7 +709,7 @@ fun EditScreen(
                         }
                     }
                     if (item.soldCount > 0 || item.sold) OutlinedButton(onClick = { fixPrice = true }, enabled = busy == null) { Text("💲 Sold for a different price") }
-                    if (item.soldCount > 0 || item.sold) OutlinedButton(onClick = { confirmUndo = true }, enabled = busy == null) { Text("↩ Undo last sale") }
+                    if (item.soldCount > 0 || item.sold) OutlinedButton(onClick = { confirmUndo = true }, enabled = busy == null) { Text("↩ Undo a sale") }
                 }
                 soldOnPick?.let { (where, _) ->
                     var amt by remember(where) { mutableStateOf(item.price) }
@@ -752,16 +752,36 @@ fun EditScreen(
                         dismissButton = { TextButton(onClick = { fixPrice = false }) { Text("Cancel") } },
                     )
                 }
-                if (confirmUndo) AlertDialog(
-                    onDismissRequest = { confirmUndo = false },
-                    title = { Text("Undo this sale?") },
-                    text = { Text("For a sale that didn't happen, like an offer that was never paid. This puts it back in stock, takes it off To ship and out of your sales, and brings listings back where it can.") },
-                    confirmButton = { TextButton(onClick = {
-                        confirmUndo = false
-                        scope.launch { busy = "Undoing…"; info = SyncEngine.undoSale(ctx, itemId); busy = null }
-                    }) { Text("Undo sale") } },
-                    dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("Keep it") } },
-                )
+                if (confirmUndo) {
+                    // Pick which sale: the newest one isn't always the one that fell through.
+                    val recent = remember { shop.diasplits.lister.Ledger.load(ctx).filter { it.itemId == itemId }.sortedByDescending { it.time }.take(5) }
+                    var pick by remember { mutableStateOf(recent.singleOrNull()) }
+                    AlertDialog(
+                        onDismissRequest = { confirmUndo = false },
+                        title = { Text(if (recent.size > 1) "Which sale should be undone?" else "Undo this sale?") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("For a sale that didn't happen, like an offer that was never paid. This puts it back in stock, takes it off To ship and out of your sales, and brings listings back where it can.")
+                                recent.forEach { e ->
+                                    TextButton(onClick = { pick = e }) {
+                                        Text((if (pick === e) "● " else "○ ") + e.channel + " · $" + "%.2f".format(e.priceCents / 100.0) + " · " +
+                                            java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US).format(java.util.Date(e.time)))
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(enabled = recent.isEmpty() || pick != null, onClick = {
+                            confirmUndo = false
+                            val e = pick
+                            scope.launch {
+                                busy = "Undoing…"
+                                info = if (e != null) SyncEngine.undoSale(ctx, itemId, e.channel, e.time) else SyncEngine.undoSale(ctx, itemId)
+                                busy = null
+                            }
+                        }) { Text("Undo sale") } },
+                        dismissButton = { TextButton(onClick = { confirmUndo = false }) { Text("Keep it") } },
+                    )
+                }
             }
             if (saved != null) {
                 CuteTitle("Labels")
