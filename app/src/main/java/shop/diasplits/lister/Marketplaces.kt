@@ -559,10 +559,19 @@ object Marketplaces {
         private fun key(id: String) = "vinted_sold_" + id
         fun sold(ctx: android.content.Context, id: String) =
             Store.get(ctx).setLong(key(id), System.currentTimeMillis())
-        fun readyAt(ctx: android.content.Context, id: String): Long = Store.get(ctx).long(key(id), 0L) + WAIT_MS
+        /** Vinted restricted selling through Jan 5, 2027, so reminders start out paused until Jan 6 (midnight Eastern). */
+        private const val FIRST_PAUSE = 1799211600000L
+        /** No Vinted relist reminders before this time (set in Settings; 0 = not paused). */
+        fun pausedUntil(ctx: android.content.Context): Long = Store.get(ctx).long(K.VINTED_PAUSED_UNTIL, FIRST_PAUSE)
+        fun paused(ctx: android.content.Context): Boolean = System.currentTimeMillis() < pausedUntil(ctx)
+        fun pause(ctx: android.content.Context, until: Long) = Store.get(ctx).setLong(K.VINTED_PAUSED_UNTIL, until)
+        fun pausedText(ctx: android.content.Context): String =
+            java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.US).format(java.util.Date(pausedUntil(ctx)))
+        fun readyAt(ctx: android.content.Context, id: String): Long =
+            maxOf(Store.get(ctx).long(key(id), 0L) + WAIT_MS, pausedUntil(ctx))
         fun waiting(ctx: android.content.Context, id: String): Boolean = System.currentTimeMillis() < readyAt(ctx, id)
         fun readyText(ctx: android.content.Context, id: String): String =
-            java.text.SimpleDateFormat("EEE h:mm a", java.util.Locale.US).format(java.util.Date(readyAt(ctx, id)))
+            java.text.SimpleDateFormat(if (paused(ctx)) "EEE, MMM d, h:mm a" else "EEE h:mm a", java.util.Locale.US).format(java.util.Date(readyAt(ctx, id)))
     }
 
     fun fillScript(p: Platform, item: Item, smartPricingOff: Boolean = false): String {

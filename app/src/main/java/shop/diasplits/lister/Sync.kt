@@ -410,10 +410,9 @@ object SyncEngine {
 
     private fun remindRelists(ctx: Context) {
         val store = Store.get(ctx)
-        // Vinted copies still in their one-day wait don't count yet.
-        val waiting = store.items.value.filter { i ->
-            i.needsRelist.any { p -> p != Platform.VINTED || !Marketplaces.VintedPace.waiting(ctx, i.id) }
-        }
+        // Vinted copies still in their one-day wait, or while Vinted reminders are paused, don't count yet.
+        fun due(i: Item) = i.needsRelist.filter { p -> p != Platform.VINTED || !Marketplaces.VintedPace.waiting(ctx, i.id) }
+        val waiting = store.items.value.filter { due(it).isNotEmpty() }
         if (waiting.isEmpty()) return
         val now = System.currentTimeMillis()
         val last = store.long(K.RELIST_REMINDED, 0L)
@@ -431,7 +430,7 @@ object SyncEngine {
         val s = store
         if (Discord.configured(s) && s.bool(K.DISCORD_ONLINE, true)) Discord.later(ctx, "relist reminder") { st ->
             Discord.post(st, Discord.generalChannel(st), "🔁 **Still to relist:**\n" + waiting.take(20).joinToString("\n") { i ->
-                "• ${i.tagName.ifBlank { i.title.take(50) }} on ${i.needsRelist.joinToString { it.label }} (${i.quantity} left)"
+                "• ${i.tagName.ifBlank { i.title.take(50) }} on ${due(i).joinToString { it.label }} (${i.quantity} left)"
             })
         }
     }
@@ -491,12 +490,14 @@ object SyncEngine {
             }
             DiaWidget.refresh(ctx)
             if (soldOn == Platform.VINTED) Marketplaces.VintedPace.sold(ctx, id)
-            val title = if (soldOn != null && soldOn.isMarketplace && soldOn != Platform.DEPOP) "Relist on ${soldOn.label}: ${item.title.take(40)}"
+            val vintedPaused = soldOn == Platform.VINTED && Marketplaces.VintedPace.paused(ctx)
+            val title = if (soldOn != null && soldOn.isMarketplace && soldOn != Platform.DEPOP && !vintedPaused) "Relist on ${soldOn.label}: ${item.title.take(40)}"
                 else "Sold $units $where: ${item.title.take(40)}"
             val text = buildString {
                 append("$remaining left, still listed everywhere else.")
                 append(shopNote)
-                if (soldOn == Platform.VINTED) append(" Relist it on Vinted after ${Marketplaces.VintedPace.readyText(ctx, id)} (waiting a day keeps identical listings from looking like spam).")
+                if (vintedPaused) append(" Vinted relist reminders are paused until ${Marketplaces.VintedPace.pausedText(ctx)}.")
+                else if (soldOn == Platform.VINTED) append(" Relist it on Vinted after ${Marketplaces.VintedPace.readyText(ctx, id)} (waiting a day keeps identical listings from looking like spam).")
                 else if (soldOn != null && soldOn.isMarketplace && soldOn != Platform.DEPOP) append(" Tap to relist it on ${soldOn.label}.")
                 if (soldOn == Platform.DEPOP) append(" Still live on Depop.")
             }

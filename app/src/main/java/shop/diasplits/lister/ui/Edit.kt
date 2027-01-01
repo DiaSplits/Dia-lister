@@ -329,7 +329,8 @@ fun EditScreen(
                         val vintedWait = Platform.VINTED in relist && shop.diasplits.lister.Marketplaces.VintedPace.waiting(ctx, itemId)
                         val ready = if (vintedWait) relist - Platform.VINTED else relist
                         if (vintedWait) Text(
-                            "Vinted: relist after ${shop.diasplits.lister.Marketplaces.VintedPace.readyText(ctx, itemId)}. Posting the same item again right after a sale can look like spam to Vinted.",
+                            if (shop.diasplits.lister.Marketplaces.VintedPace.paused(ctx)) "Vinted relist reminders are paused until ${shop.diasplits.lister.Marketplaces.VintedPace.pausedText(ctx)} (change it in Settings → Sale checks)."
+                            else "Vinted: relist after ${shop.diasplits.lister.Marketplaces.VintedPace.readyText(ctx, itemId)}. Posting the same item again right after a sale can look like spam to Vinted.",
                             style = MaterialTheme.typography.bodySmall, color = Color(0xFF713F12),
                         )
                         if (ready.isNotEmpty()) Button(

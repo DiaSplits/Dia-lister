@@ -533,6 +533,26 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: (Platform) -> Unit
             if (!listening) OutlinedButton(onClick = {
                 ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }) { Text("Turn on instant sale checks") }
+            // Vinted relist reminders can be paused, e.g. while Vinted has selling restricted.
+            val pace = shop.diasplits.lister.Marketplaces.VintedPace
+            var vintedUntil by remember { mutableStateOf(pace.pausedUntil(ctx)) }
+            val vintedPaused = System.currentTimeMillis() < vintedUntil
+            Text(
+                if (vintedPaused) "⏸ Vinted relist reminders are paused. They start again ${java.text.SimpleDateFormat("EEE, MMM d, yyyy", java.util.Locale.US).format(java.util.Date(vintedUntil))}."
+                else "Vinted relist reminders are on.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    val c = java.util.Calendar.getInstance()
+                    if (vintedPaused) c.timeInMillis = vintedUntil else c.add(java.util.Calendar.DAY_OF_YEAR, 7)
+                    android.app.DatePickerDialog(ctx, { _, y, m, d ->
+                        c.clear(); c.set(y, m, d)
+                        pace.pause(ctx, c.timeInMillis); vintedUntil = c.timeInMillis
+                    }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+                }) { Text(if (vintedPaused) "Change date" else "Pause Vinted relist reminders") }
+                if (vintedPaused) TextButton(onClick = { pace.pause(ctx, 0L); vintedUntil = 0L }) { Text("Turn back on") }
+            }
             if (syncMsg.isNotBlank()) Text(syncMsg, style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
                 saveAll()

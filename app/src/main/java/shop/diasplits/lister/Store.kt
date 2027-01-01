@@ -38,6 +38,7 @@ object K {
     const val MANUAL_PENDING = "manual_pending_sales"
     const val READER = "terminal_reader"
     const val RELIST_REMINDED = "relist_reminded"
+    const val VINTED_PAUSED_UNTIL = "vinted_relist_paused_until"
     const val BACKUP_LAST = "backup_last"
     const val BACKUP_AUTO = "backup_auto"
     const val BACKUP_CHANNEL = "backup_channel"
